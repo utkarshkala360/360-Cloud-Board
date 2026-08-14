@@ -1,0 +1,82 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    /* Base Colors */
+    --background: #F4F5FA;
+    --foreground: #1B1F3B;
+    --panel: #FFFFFF;
+    --panel-foreground: #1B1F3B;
+    
+    /* Typography & Muted Colors */
+    --ink: #1B1F3B;
+    --slate: #6B7194;
+    --muted: #EEF0F7;
+    --muted-foreground: #6B7194;
+    --border: #E2E4F0;
+    --input: #E2E4F0;
+    --ring: #5B5FC7;
+
+    /* Primary Accent */
+    --primary: #5B5FC7;
+    --primary-foreground: #FFFFFF;
+    --primary-hover: #484CB0;
+
+    /* Secondary / Subtles */
+    --secondary: #EEF0F7;
+    --secondary-foreground: #1B1F3B;
+
+    /* Semantic Status Tokens */
+    --status-todo: #8B8FA3;
+    --status-todo-bg: #F0F1F5;
+    --status-in-progress: #E08D29;
+    --status-in-progress-bg: #FEF6EC;
+    --status-done: #2DA44E;
+    --status-done-bg: #EAF7ED;
+    --status-blocked: #CF222E;
+    --status-blocked-bg: #FEECEE;
+
+    /* Radius */
+    --radius-sm: 6px;
+    --radius-md: 8px;
+    --radius-lg: 12px;
+  }
+}
+
+@theme {
+  --font-sans: var(--font-inter), system-ui, sans-serif;
+  --font-heading: var(--font-jakarta), system-ui, sans-serif;
+
+  --color-ink: var(--ink);
+  --color-slate: var(--slate);
+  --color-surface: var(--background);
+  --color-panel: var(--panel);
+  --color-panel-foreground: var(--panel-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-hover: var(--primary-hover);
+  --color-border: var(--border);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+
+  --color-status-todo: var(--status-todo);
+  --color-status-todo-bg: var(--status-todo-bg);
+  --color-status-in-progress: var(--status-in-progress);
+  --color-status-in-progress-bg: var(--status-in-progress-bg);
+  --color-status-done: var(--status-done);
+  --color-status-done-bg: var(--status-done-bg);
+  --color-status-blocked: var(--status-blocked);
+  --color-status-blocked-bg: var(--status-blocked-bg);
+}
+
+body {
+  background-color: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-inter), system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+h1, h2, h3, h4, h5, h6 {
+  font-family: var(--font-jakarta), var(--font-inter), system-ui, sans-serif;
+}
