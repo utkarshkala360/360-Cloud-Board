@@ -6,10 +6,11 @@ import type { Session } from "next-auth";
 import {
   Building,
   Search,
-  Bell,
   HelpCircle,
   LogOut
 } from "lucide-react";
+import { NotificationBell } from "./notification-bell";
+import type { NotificationView } from "@/lib/notifications";
 
 function initials(label: string) {
   return label
@@ -20,7 +21,15 @@ function initials(label: string) {
     .join("");
 }
 
-export function TopNav({ session }: { session: Session | null }) {
+export function TopNav({
+  session,
+  initialNotifications = [],
+  initialUnreadCount = 0,
+}: {
+  session: Session | null;
+  initialNotifications?: NotificationView[];
+  initialUnreadCount?: number;
+}) {
   return (
     <header className="sticky top-0 z-30 flex h-14 w-full items-center justify-between border-b border-border bg-panel px-4 sm:px-6">
       {/* Brand & Organization */}
@@ -55,15 +64,12 @@ export function TopNav({ session }: { session: Session | null }) {
 
       {/* Right Controls */}
       <div className="flex items-center gap-3">
-        <button
-          type="button"
-          disabled
-          aria-label="Notifications"
-          title="Notifications aren't built yet"
-          className="relative cursor-not-allowed rounded-md p-1.5 text-slate opacity-50"
-        >
-          <Bell className="h-4 w-4" />
-        </button>
+        {session?.user && (
+          <NotificationBell
+            initialNotifications={initialNotifications}
+            initialUnreadCount={initialUnreadCount}
+          />
+        )}
         <button
           type="button"
           disabled
