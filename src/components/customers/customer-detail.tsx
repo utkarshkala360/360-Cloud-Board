@@ -6,9 +6,18 @@ import Link from "next/link";
 import { Pencil, Check, X, Plus, Trash2, Ticket as TicketIcon } from "lucide-react";
 import { StatusPill } from "@/components/work-items/status-pill";
 import { PriorityBadge } from "@/components/work-items/priority-badge";
+import { JOURNEY_STAGES, journeyStageLabel } from "@/lib/module-stages";
 import type { StatusCategory, Priority } from "@/lib/status-categories";
 
 type Contact = { name: string; email?: string; phone?: string };
+
+export type StageHistoryEntry = {
+  id: string;
+  oldValue: string | null;
+  newValue: string | null;
+  memberName: string;
+  createdAt: string;
+};
 
 export type LinkedTicket = {
   id: string;
@@ -29,12 +38,20 @@ export function CustomerDetail({
   initialContacts,
   canManage,
   linkedTickets,
+  journeyModuleEnabled = false,
+  isOrgAdmin = false,
+  initialJourneyStage = null,
+  stageHistory = [],
 }: {
   customerId: string;
   initialName: string;
   initialContacts: Contact[];
   canManage: boolean;
   linkedTickets: LinkedTicket[];
+  journeyModuleEnabled?: boolean;
+  isOrgAdmin?: boolean;
+  initialJourneyStage?: string | null;
+  stageHistory?: StageHistoryEntry[];
 }) {
   const router = useRouter();
   const [name, setName] = useState(initialName);
@@ -43,6 +60,7 @@ export function CustomerDetail({
   const [nameDraft, setNameDraft] = useState(initialName);
   const [addingContact, setAddingContact] = useState(false);
   const [contactDraft, setContactDraft] = useState({ name: "", email: "", phone: "" });
+  const [journeyStage, setJourneyStage] = useState(initialJourneyStage);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
@@ -62,6 +80,25 @@ export function CustomerDetail({
     }
     router.refresh();
     return true;
+  }
+
+  // CJ-1: setting the Journey Stage is Org-Admin-only, a stricter floor
+  // than name/contacts (Team-Admin-eligible via `canManage`), so this is a
+  // separate endpoint and doesn't reuse `patch()`/canManage above.
+  async function setStage(next: string) {
+    setError(null);
+    const res = await fetch(`/api/customers/${customerId}/journey-stage`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ journeyStage: next }),
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      setError(data.error ?? "Something went wrong.");
+      return;
+    }
+    setJourneyStage(next);
+    router.refresh();
   }
 
   return (
@@ -173,6 +210,43 @@ export function CustomerDetail({
       </div>
 
       <div className="space-y-4">
+        {journeyModuleEnabled && (
+          <div className="rounded-lg border border-border bg-panel p-4 shadow-xs">
+            <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate">
+              Journey Stage
+            </div>
+            {isOrgAdmin ? (
+              <select
+                value={journeyStage ?? ""}
+                onChange={(e) => setStage(e.target.value)}
+                className="h-8 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+              >
+                {!journeyStage && <option value="">Not set</option>}
+                {JOURNEY_STAGES.map((s) => (
+                  <option key={s.key} value={s.key}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="inline-flex items-center rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+                {journeyStageLabel(journeyStage)}
+              </span>
+            )}
+            {stageHistory.length > 0 && (
+              <ul className="mt-3 space-y-1.5 border-t border-border pt-3">
+                {stageHistory.map((h) => (
+                  <li key={h.id} className="text-[11px] text-slate">
+                    <span className="font-medium text-ink">{h.memberName}</span> moved{" "}
+                    {journeyStageLabel(h.oldValue)} → {journeyStageLabel(h.newValue)} ·{" "}
+                    {new Date(h.createdAt).toLocaleDateString()}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
         <div className="rounded-lg border border-border bg-panel p-4 shadow-xs">
           <div className="mb-3 flex items-center justify-between">
             <div className="text-[11px] font-semibold uppercase tracking-wider text-slate">

@@ -2,13 +2,16 @@ import { redirect } from "next/navigation";
 import mongoose from "mongoose";
 import { AppShell } from "@/components/layout/app-shell";
 import { ForbiddenState } from "@/components/layout/forbidden-state";
-import { CustomerDetail, type LinkedTicket } from "@/components/customers/customer-detail";
+import { CustomerDetail, type LinkedTicket, type StageHistoryEntry } from "@/components/customers/customer-detail";
 import { getCurrentMember } from "@/lib/get-current-member";
 import { connectDB } from "@/lib/mongodb";
 import { Customer, type CustomerDoc } from "@/models/Customer";
 import { TeamMembership } from "@/models/TeamMembership";
 import { WorkItem, type WorkItemDoc } from "@/models/WorkItem";
 import { Team } from "@/models/Team";
+import { Organization } from "@/models/Organization";
+import { ChangeHistory, type ChangeHistoryDoc } from "@/models/ChangeHistory";
+import { Member } from "@/models/Member";
 import { getEffectiveWorkflow } from "@/lib/workflow";
 import { resolveStatusMeta } from "@/components/work-items/status-pill";
 
@@ -32,11 +35,12 @@ export default async function CustomerDetailPage({
   }
 
   await connectDB();
-  const [customer, hasTeamAdmin] = await Promise.all([
+  const [customer, hasTeamAdmin, org] = await Promise.all([
     Customer.findOne({ _id: customerId, organizationId: member.organizationId }).lean<CustomerDoc>(),
     member.orgRole === "org_admin"
       ? Promise.resolve(true)
       : TeamMembership.exists({ memberId: member._id, role: "admin" }),
+    Organization.findById(member.organizationId).lean<{ moduleJourneyEnabled: boolean }>(),
   ]);
 
   if (!customer) {
@@ -77,6 +81,26 @@ export default async function CustomerDetailPage({
     };
   });
 
+  const journeyModuleEnabled = org?.moduleJourneyEnabled ?? false;
+  let stageHistory: StageHistoryEntry[] = [];
+  if (journeyModuleEnabled) {
+    const rows = await ChangeHistory.find({ customerId, field: "journeyStage" })
+      .sort({ createdAt: 1 })
+      .lean<ChangeHistoryDoc[]>();
+    const memberIds = [...new Set(rows.map((r) => String(r.memberId)))];
+    const members = memberIds.length
+      ? await Member.find({ _id: { $in: memberIds } }, "name").lean()
+      : [];
+    const nameById = new Map(members.map((m) => [String(m._id), m.name as string]));
+    stageHistory = rows.map((r) => ({
+      id: String(r._id),
+      oldValue: (r.oldValue as string | null) ?? null,
+      newValue: (r.newValue as string | null) ?? null,
+      memberName: nameById.get(String(r.memberId)) ?? "Someone",
+      createdAt: r.createdAt.toISOString(),
+    }));
+  }
+
   return (
     <AppShell>
       <CustomerDetail
@@ -89,6 +113,10 @@ export default async function CustomerDetailPage({
         }))}
         canManage={member.orgRole === "org_admin" || !!hasTeamAdmin}
         linkedTickets={linkedTickets}
+        journeyModuleEnabled={journeyModuleEnabled}
+        isOrgAdmin={member.orgRole === "org_admin"}
+        initialJourneyStage={customer.journeyStage ?? null}
+        stageHistory={stageHistory}
       />
     </AppShell>
   );

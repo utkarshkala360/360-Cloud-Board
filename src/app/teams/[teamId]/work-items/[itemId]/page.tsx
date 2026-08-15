@@ -14,6 +14,7 @@ import { Customer } from "@/models/Customer";
 import { Initiative } from "@/models/Initiative";
 import { GuestGrant, type GuestGrantDoc } from "@/models/GuestGrant";
 import { Sprint, type SprintDoc } from "@/models/Sprint";
+import { Attachment, type AttachmentDoc } from "@/models/Attachment";
 import { labelForTeam } from "@/lib/work-item-templates";
 import { getLinksForWorkItem } from "@/lib/work-item-links";
 
@@ -62,7 +63,7 @@ export default async function WorkItemDetailPage({
 
   const isTicket = item.type === "ticket";
 
-  const [workflow, fieldDefs, teamMembers, history, customers, initiatives, links, guestGrants, sprints] =
+  const [workflow, fieldDefs, teamMembers, history, customers, initiatives, links, guestGrants, sprints, attachments] =
     await Promise.all([
       getEffectiveWorkflow(teamId, item.type),
       getFieldDefs(teamId, item.type),
@@ -88,6 +89,9 @@ export default async function WorkItemDetailPage({
       team.sprintsEnabled
         ? Sprint.find({ teamId }).sort({ startDate: 1 }).lean<SprintDoc[]>()
         : Promise.resolve([]),
+      Attachment.find({ workItemId: itemId, isLatest: true, deletedAt: null })
+        .sort({ createdAt: 1 })
+        .lean<AttachmentDoc[]>(),
     ]);
 
   const referencedIds = new Set<string>();
@@ -96,6 +100,9 @@ export default async function WorkItemDetailPage({
   for (const h of history) {
     referencedIds.add(String(h.memberId));
     (h.mentions ?? []).forEach((m) => referencedIds.add(String(m)));
+  }
+  for (const a of attachments) {
+    referencedIds.add(String(a.uploadedBy));
   }
 
   await connectDB();
@@ -152,6 +159,17 @@ export default async function WorkItemDetailPage({
         sprints={sprints.map((s) => ({ id: String(s._id), name: s.name, status: s.status }))}
         memberNames={memberNames}
         initialLinks={links}
+        initialAttachments={attachments.map((a) => ({
+          id: String(a._id),
+          filename: a.filename,
+          contentType: a.contentType,
+          size: a.size,
+          blobUrl: a.blobUrl,
+          uploadedBy: String(a.uploadedBy),
+          groupId: String(a.groupId),
+          version: a.version,
+          createdAt: a.createdAt.toISOString(),
+        }))}
         initialHistory={history.map((h) => ({
           id: String(h._id),
           kind: h.kind,
@@ -160,6 +178,8 @@ export default async function WorkItemDetailPage({
           newValue: h.newValue,
           commentText: h.commentText ?? undefined,
           mentions: (h.mentions ?? []).map(String),
+          attachmentAction: h.attachmentAction ?? undefined,
+          attachmentFilename: h.attachmentFilename ?? undefined,
           memberId: String(h.memberId),
           createdAt: h.createdAt.toISOString(),
         }))}

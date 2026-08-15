@@ -8,6 +8,11 @@ import mongoose, { Schema, type InferSchemaType, models, model } from "mongoose"
 const OrganizationSchema = new Schema({
   key: { type: String, required: true, unique: true, default: "singleton" },
   name: { type: String, required: true, trim: true },
+  // MG-1/MG-2 (Phase 10): Modules are additive and off by default — turning
+  // one on only adds the macro stage field to Customer/Initiative (CJ-5/
+  // PL-5), never changes a Team's own workflow/fields/board/data.
+  moduleJourneyEnabled: { type: Boolean, required: true, default: false },
+  moduleLifecycleEnabled: { type: Boolean, required: true, default: false },
   createdAt: { type: Date, required: true, default: Date.now },
 });
 

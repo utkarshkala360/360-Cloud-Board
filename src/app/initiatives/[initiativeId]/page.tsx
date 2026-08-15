@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import mongoose from "mongoose";
 import { AppShell } from "@/components/layout/app-shell";
 import { ForbiddenState } from "@/components/layout/forbidden-state";
-import { InitiativeDetail, type LinkedWorkItem } from "@/components/initiatives/initiative-detail";
+import { InitiativeDetail, type LinkedWorkItem, type StageHistoryEntry } from "@/components/initiatives/initiative-detail";
 import { getCurrentMember } from "@/lib/get-current-member";
 import { resolveTeamRole } from "@/lib/authz";
 import { connectDB } from "@/lib/mongodb";
@@ -11,6 +11,9 @@ import { TeamMembership } from "@/models/TeamMembership";
 import { WorkItem, type WorkItemDoc } from "@/models/WorkItem";
 import { Team, type TeamDoc } from "@/models/Team";
 import { GuestGrant, type GuestGrantDoc } from "@/models/GuestGrant";
+import { Organization } from "@/models/Organization";
+import { ChangeHistory, type ChangeHistoryDoc } from "@/models/ChangeHistory";
+import { Member } from "@/models/Member";
 import { getEffectiveWorkflow } from "@/lib/workflow";
 import { resolveStatusMeta } from "@/components/work-items/status-pill";
 import { labelForTeam } from "@/lib/work-item-templates";
@@ -35,11 +38,12 @@ export default async function InitiativeDetailPage({
   }
 
   await connectDB();
-  const [initiative, hasTeamAdmin] = await Promise.all([
+  const [initiative, hasTeamAdmin, org] = await Promise.all([
     Initiative.findOne({ _id: initiativeId, organizationId: member.organizationId }).lean<InitiativeDoc>(),
     member.orgRole === "org_admin"
       ? Promise.resolve(true)
       : TeamMembership.exists({ memberId: member._id, role: "admin" }),
+    Organization.findById(member.organizationId).lean<{ moduleLifecycleEnabled: boolean }>(),
   ]);
 
   if (!initiative) {
@@ -116,6 +120,26 @@ export default async function InitiativeDetailPage({
         .lean<(GuestGrantDoc & { memberId: { _id: unknown; name: string; email: string } | null })[]>()
     : [];
 
+  const lifecycleModuleEnabled = org?.moduleLifecycleEnabled ?? false;
+  let stageHistory: StageHistoryEntry[] = [];
+  if (lifecycleModuleEnabled) {
+    const rows = await ChangeHistory.find({ initiativeId, field: "lifecycleStage" })
+      .sort({ createdAt: 1 })
+      .lean<ChangeHistoryDoc[]>();
+    const memberIds = [...new Set(rows.map((r) => String(r.memberId)))];
+    const members = memberIds.length
+      ? await Member.find({ _id: { $in: memberIds } }, "name").lean()
+      : [];
+    const nameById = new Map(members.map((m) => [String(m._id), m.name as string]));
+    stageHistory = rows.map((r) => ({
+      id: String(r._id),
+      oldValue: (r.oldValue as string | null) ?? null,
+      newValue: (r.newValue as string | null) ?? null,
+      memberName: nameById.get(String(r.memberId)) ?? "Someone",
+      createdAt: r.createdAt.toISOString(),
+    }));
+  }
+
   return (
     <AppShell>
       <InitiativeDetail
@@ -128,6 +152,10 @@ export default async function InitiativeDetailPage({
         initialGuestGrants={guestGrants
           .filter((g) => g.memberId)
           .map((g) => ({ id: String(g._id), memberName: g.memberId!.name, memberEmail: g.memberId!.email }))}
+        lifecycleModuleEnabled={lifecycleModuleEnabled}
+        isOrgAdmin={member.orgRole === "org_admin"}
+        initialLifecycleStage={initiative.lifecycleStage ?? null}
+        stageHistory={stageHistory}
       />
     </AppShell>
   );

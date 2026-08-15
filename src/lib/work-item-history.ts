@@ -1,7 +1,7 @@
 import "server-only";
 import mongoose from "mongoose";
 import { connectDB } from "@/lib/mongodb";
-import { ChangeHistory } from "@/models/ChangeHistory";
+import { ChangeHistory, type AttachmentAction } from "@/models/ChangeHistory";
 import { extractMentionedMemberIds, type MentionableMember } from "@/lib/mentions";
 
 export type FieldDiff = { field: string; oldValue: unknown; newValue: unknown };
@@ -91,6 +91,66 @@ export async function recordComment(params: {
     kind: "comment",
     commentText: params.commentText,
     mentions: mentions.length ? mentions : undefined,
+    createdAt: new Date(),
+  });
+}
+
+/** CJ-2 (Module A): a Customer's Journey Stage change, logged the same append-only way as a Work Item field change. */
+export async function recordCustomerStageChange(params: {
+  customerId: Id;
+  memberId: Id;
+  oldValue: string | null;
+  newValue: string | null;
+}) {
+  await connectDB();
+  return ChangeHistory.create({
+    customerId: params.customerId,
+    memberId: params.memberId,
+    kind: "field_change",
+    field: "journeyStage",
+    oldValue: params.oldValue,
+    newValue: params.newValue,
+    createdAt: new Date(),
+  });
+}
+
+/** PL-2 (Module B): an Initiative's Lifecycle Stage change, same append-only pattern. */
+export async function recordInitiativeStageChange(params: {
+  initiativeId: Id;
+  memberId: Id;
+  oldValue: string | null;
+  newValue: string | null;
+}) {
+  await connectDB();
+  return ChangeHistory.create({
+    initiativeId: params.initiativeId,
+    memberId: params.memberId,
+    kind: "field_change",
+    field: "lifecycleStage",
+    oldValue: params.oldValue,
+    newValue: params.newValue,
+    createdAt: new Date(),
+  });
+}
+
+/** IT-9: attachment add/remove events, logged the same append-only way as everything else in this collection. */
+export async function recordAttachmentChange(params: {
+  workItemId: Id;
+  teamId: Id;
+  memberId: Id;
+  action: AttachmentAction;
+  attachmentId: Id;
+  attachmentFilename: string;
+}) {
+  await connectDB();
+  return ChangeHistory.create({
+    workItemId: params.workItemId,
+    teamId: params.teamId,
+    memberId: params.memberId,
+    kind: "attachment",
+    attachmentAction: params.action,
+    attachmentId: params.attachmentId,
+    attachmentFilename: params.attachmentFilename,
     createdAt: new Date(),
   });
 }

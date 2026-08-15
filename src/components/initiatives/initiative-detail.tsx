@@ -7,7 +7,16 @@ import { Pencil, Check, X, Layers } from "lucide-react";
 import { StatusPill } from "@/components/work-items/status-pill";
 import { PriorityBadge } from "@/components/work-items/priority-badge";
 import { GuestAccessPanel, type GuestGrantView } from "@/components/access/guest-access-panel";
+import { LIFECYCLE_STAGES, lifecycleStageLabel } from "@/lib/module-stages";
 import type { StatusCategory, Priority } from "@/lib/status-categories";
+
+export type StageHistoryEntry = {
+  id: string;
+  oldValue: string | null;
+  newValue: string | null;
+  memberName: string;
+  createdAt: string;
+};
 
 export type LinkedWorkItem = {
   id: string;
@@ -28,6 +37,10 @@ export function InitiativeDetail({
   linkedItems,
   hiddenCount = 0,
   initialGuestGrants = [],
+  lifecycleModuleEnabled = false,
+  isOrgAdmin = false,
+  initialLifecycleStage = null,
+  stageHistory = [],
 }: {
   initiativeId: string;
   initialName: string;
@@ -36,6 +49,10 @@ export function InitiativeDetail({
   linkedItems: LinkedWorkItem[];
   hiddenCount?: number;
   initialGuestGrants?: GuestGrantView[];
+  lifecycleModuleEnabled?: boolean;
+  isOrgAdmin?: boolean;
+  initialLifecycleStage?: string | null;
+  stageHistory?: StageHistoryEntry[];
 }) {
   const router = useRouter();
   const [name, setName] = useState(initialName);
@@ -44,6 +61,7 @@ export function InitiativeDetail({
   const [nameDraft, setNameDraft] = useState(initialName);
   const [editingDescription, setEditingDescription] = useState(false);
   const [descriptionDraft, setDescriptionDraft] = useState(initialDescription);
+  const [lifecycleStage, setLifecycleStage] = useState(initialLifecycleStage);
   const [error, setError] = useState<string | null>(null);
 
   async function patch(body: Record<string, unknown>) {
@@ -60,6 +78,25 @@ export function InitiativeDetail({
     }
     router.refresh();
     return true;
+  }
+
+  // PL-1: Org-Admin-only, a stricter floor than name/description
+  // (Team-Admin-eligible via `canManage`) — a separate endpoint, not reused
+  // through `patch()`/`canManage` above.
+  async function setStage(next: string) {
+    setError(null);
+    const res = await fetch(`/api/initiatives/${initiativeId}/lifecycle-stage`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lifecycleStage: next }),
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      setError(data.error ?? "Something went wrong.");
+      return;
+    }
+    setLifecycleStage(next);
+    router.refresh();
   }
 
   // Grouped by Team so a cross-team Initiative reads as "who's working on
@@ -192,6 +229,43 @@ export function InitiativeDetail({
       </div>
 
       <div className="space-y-4">
+        {lifecycleModuleEnabled && (
+          <div className="rounded-lg border border-border bg-panel p-4 shadow-xs">
+            <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate">
+              Lifecycle Stage
+            </div>
+            {isOrgAdmin ? (
+              <select
+                value={lifecycleStage ?? ""}
+                onChange={(e) => setStage(e.target.value)}
+                className="h-8 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+              >
+                {!lifecycleStage && <option value="">Not set</option>}
+                {LIFECYCLE_STAGES.map((s) => (
+                  <option key={s.key} value={s.key}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="inline-flex items-center rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+                {lifecycleStageLabel(lifecycleStage)}
+              </span>
+            )}
+            {stageHistory.length > 0 && (
+              <ul className="mt-3 space-y-1.5 border-t border-border pt-3">
+                {stageHistory.map((h) => (
+                  <li key={h.id} className="text-[11px] text-slate">
+                    <span className="font-medium text-ink">{h.memberName}</span> moved{" "}
+                    {lifecycleStageLabel(h.oldValue)} → {lifecycleStageLabel(h.newValue)} ·{" "}
+                    {new Date(h.createdAt).toLocaleDateString()}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
         <div className="rounded-lg border border-border bg-panel p-4 shadow-xs">
           <div className="mb-2 flex items-center justify-between">
             <div className="text-[11px] font-semibold uppercase tracking-wider text-slate">

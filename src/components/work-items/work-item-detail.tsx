@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -12,8 +12,10 @@ import { HistoryFeed, type HistoryEntry } from "@/components/work-items/history-
 import { CommentForm } from "@/components/work-items/comment-form";
 import { CustomFieldInput, type FieldDef } from "@/components/work-items/custom-field-input";
 import { WorkItemLinksPanel, type LinkedItem } from "@/components/work-items/work-item-links-panel";
+import { AttachmentsPanel, type AttachmentView } from "@/components/work-items/attachments-panel";
 import { GuestAccessPanel, type GuestGrantView } from "@/components/access/guest-access-panel";
 import { PRIORITIES, PRIORITY_LABEL, type StatusCategory } from "@/lib/status-categories";
+import { uploadFilesFromEvent } from "@/lib/attachment-upload";
 import type { WorkflowTransition } from "@/lib/workflow";
 
 export type StatusOption = { key: string; label: string; category: StatusCategory };
@@ -59,6 +61,7 @@ export function WorkItemDetail({
   memberNames,
   initialHistory,
   initialLinks,
+  initialAttachments,
   initialGuestGrants = [],
 }: {
   teamId: string;
@@ -82,6 +85,7 @@ export function WorkItemDetail({
   memberNames: Record<string, string>;
   initialHistory: HistoryEntry[];
   initialLinks: LinkedItem[];
+  initialAttachments: AttachmentView[];
   initialGuestGrants?: GuestGrantView[];
 }) {
   const router = useRouter();
@@ -99,6 +103,21 @@ export function WorkItemDetail({
   const [customFieldDrafts, setCustomFieldDrafts] = useState<Record<string, string>>(
     Object.fromEntries(fields.map((f) => [f.key, String(item.customFields[f.key] ?? "")]))
   );
+  const descriptionRef = useRef<HTMLTextAreaElement>(null);
+
+  // A6: paste/drop an image or file directly into the description — uploads
+  // it as a real Attachment (logged to history like any other upload) and
+  // inserts a Markdown image/link reference at the cursor. Plain text
+  // paste is left alone (no files on the clipboard/drop = default behavior).
+  async function handleDescriptionFiles(files: FileList | File[]) {
+    const { markdown, errors } = await uploadFilesFromEvent(teamId, item.id, files);
+    if (errors.length) setError(errors[0]);
+    if (!markdown) return;
+    const el = descriptionRef.current;
+    const start = el?.selectionStart ?? descriptionDraft.length;
+    const end = el?.selectionEnd ?? descriptionDraft.length;
+    setDescriptionDraft((prev) => `${prev.slice(0, start)}${markdown}\n${prev.slice(end)}`);
+  }
 
   async function refreshHistory() {
     const res = await fetch(`/api/teams/${teamId}/work-items/${item.id}/history`);
@@ -113,6 +132,8 @@ export function WorkItemDetail({
         newValue: h.newValue,
         commentText: h.commentText,
         mentions: (h.mentions as string[]) ?? [],
+        attachmentAction: h.attachmentAction,
+        attachmentFilename: h.attachmentFilename,
         memberId: String(h.memberId),
         createdAt: h.createdAt,
       }))
@@ -270,9 +291,23 @@ export function WorkItemDetail({
           {editingDescription ? (
             <div className="space-y-2">
               <textarea
+                ref={descriptionRef}
                 autoFocus
                 value={descriptionDraft}
                 onChange={(e) => setDescriptionDraft(e.target.value)}
+                onPaste={(e) => {
+                  if (e.clipboardData.files.length > 0) {
+                    e.preventDefault();
+                    handleDescriptionFiles(e.clipboardData.files);
+                  }
+                }}
+                onDrop={(e) => {
+                  if (e.dataTransfer.files.length > 0) {
+                    e.preventDefault();
+                    handleDescriptionFiles(e.dataTransfer.files);
+                  }
+                }}
+                onDragOver={(e) => e.preventDefault()}
                 rows={8}
                 className="w-full resize-y rounded-md border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
               />
@@ -309,6 +344,15 @@ export function WorkItemDetail({
           )}
         </div>
 
+        <AttachmentsPanel
+          teamId={teamId}
+          itemId={item.id}
+          canEdit={canEdit}
+          initialAttachments={initialAttachments}
+          memberNames={names}
+          currentMemberId={currentMemberId}
+        />
+
         {!isGuest && (
           <WorkItemLinksPanel
             teamId={teamId}
@@ -340,6 +384,8 @@ export function WorkItemDetail({
           {canComment && (
             <div className="mt-4 border-t border-border pt-4">
               <CommentForm
+                teamId={teamId}
+                itemId={item.id}
                 onSubmit={async (text) => {
                   const res = await fetch(
                     `/api/teams/${teamId}/work-items/${item.id}/comments`,

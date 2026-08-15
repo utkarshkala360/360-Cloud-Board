@@ -1,19 +1,43 @@
-import { MessageSquare, History as HistoryIcon } from "lucide-react";
+import { MessageSquare, History as HistoryIcon, Paperclip } from "lucide-react";
 import { splitMentionSegments } from "@/lib/mentions";
 import { PRIORITY_LABEL, type Priority } from "@/lib/status-categories";
 import type { WorkflowStatus as StatusOption } from "@/lib/workflow";
 
 export type HistoryEntry = {
   id: string;
-  kind: "field_change" | "comment";
+  kind: "field_change" | "comment" | "attachment";
   field?: string;
   oldValue?: unknown;
   newValue?: unknown;
   commentText?: string;
   mentions?: string[];
+  attachmentAction?: "added" | "removed";
+  attachmentFilename?: string;
   memberId: string;
   createdAt: string;
 };
+
+// Pulls ![alt](url) image markdown out of a comment so it can render as a
+// real inline thumbnail (pasted/dropped images, A6) while the remaining text
+// still goes through the existing @mention-highlighting splitter below —
+// the two renderers don't compose, so this keeps mentions working without
+// switching comments over to a full Markdown renderer.
+const IMAGE_MARKDOWN = /!\[([^\]]*)\]\(([^)\s]+)\)/g;
+
+function splitCommentImageSegments(
+  text: string
+): { isImage: boolean; text: string; url?: string }[] {
+  const segments: { isImage: boolean; text: string; url?: string }[] = [];
+  let lastIndex = 0;
+  for (const match of text.matchAll(IMAGE_MARKDOWN)) {
+    const index = match.index ?? 0;
+    if (index > lastIndex) segments.push({ isImage: false, text: text.slice(lastIndex, index) });
+    segments.push({ isImage: true, text: match[1] || "attachment", url: match[2] });
+    lastIndex = index + match[0].length;
+  }
+  if (lastIndex < text.length) segments.push({ isImage: false, text: text.slice(lastIndex) });
+  return segments;
+}
 
 type FieldDefLite = { key: string; label: string; fieldType?: string };
 
@@ -111,6 +135,8 @@ export function HistoryFeed({
             <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-muted text-slate">
               {entry.kind === "comment" ? (
                 <MessageSquare className="h-3 w-3" />
+              ) : entry.kind === "attachment" ? (
+                <Paperclip className="h-3 w-3" />
               ) : (
                 <HistoryIcon className="h-3 w-3" />
               )}
@@ -122,19 +148,39 @@ export function HistoryFeed({
                     <span className="font-medium text-ink">{authorName}</span>
                     <span className="text-slate">· {timeAgo(entry.createdAt)}</span>
                   </div>
-                  <p className="mt-1 whitespace-pre-wrap text-xs text-ink">
-                    {splitMentionSegments(entry.commentText ?? "", teamMembersForMentions).map(
-                      (seg, i) =>
-                        seg.isMention ? (
-                          <span key={i} className="font-medium text-primary">
-                            {seg.text}
-                          </span>
-                        ) : (
-                          <span key={i}>{seg.text}</span>
-                        )
+                  <div className="mt-1 whitespace-pre-wrap text-xs text-ink">
+                    {splitCommentImageSegments(entry.commentText ?? "").map((imgSeg, i) =>
+                      imgSeg.isImage ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          key={i}
+                          src={imgSeg.url}
+                          alt={imgSeg.text}
+                          className="my-1 block h-32 w-auto max-w-full rounded-md border border-border object-cover"
+                        />
+                      ) : (
+                        <span key={i}>
+                          {splitMentionSegments(imgSeg.text, teamMembersForMentions).map((seg, j) =>
+                            seg.isMention ? (
+                              <span key={j} className="font-medium text-primary">
+                                {seg.text}
+                              </span>
+                            ) : (
+                              <span key={j}>{seg.text}</span>
+                            )
+                          )}
+                        </span>
+                      )
                     )}
-                  </p>
+                  </div>
                 </div>
+              ) : entry.kind === "attachment" ? (
+                <p className="text-xs text-slate">
+                  <span className="font-medium text-ink">{authorName}</span>{" "}
+                  {entry.attachmentAction === "removed" ? "removed" : "added"}{" "}
+                  <span className="font-medium text-ink">{entry.attachmentFilename}</span>{" "}
+                  · {timeAgo(entry.createdAt)}
+                </p>
               ) : (
                 <p className="text-xs text-slate">
                   <span className="font-medium text-ink">{authorName}</span> changed{" "}

@@ -1,16 +1,26 @@
 import mongoose, { Schema, type InferSchemaType, models, model } from "mongoose";
 
-export const CHANGE_HISTORY_KINDS = ["field_change", "comment"] as const;
+export const CHANGE_HISTORY_KINDS = ["field_change", "comment", "attachment"] as const;
 export type ChangeHistoryKind = (typeof CHANGE_HISTORY_KINDS)[number];
 
-// Append-only field-level audit trail (CT-1/CT-2/CT-4) and the comment feed
-// (§7.1 IT-3) share this one collection/model — one audit engine, not two.
-// Non-Negotiable #5: no route anywhere may update or delete a document here,
-// for any role. Only a create path exists (see src/lib/work-item-history.ts).
+export const ATTACHMENT_ACTIONS = ["added", "removed"] as const;
+export type AttachmentAction = (typeof ATTACHMENT_ACTIONS)[number];
+
+// Append-only field-level audit trail (CT-1/CT-2/CT-4), the comment feed
+// (§7.1 IT-3), attachment add/remove events (IT-9, Phase 10), and Module A/B
+// macro-stage changes (CJ-2/PL-2, Phase 10) share this one collection/model
+// — one audit engine, not four. Non-Negotiable #5: no route anywhere may
+// update or delete a document here, for any role. Only a create path exists
+// (see src/lib/work-item-history.ts). `workItemId`/`teamId` are optional as
+// of Phase 10 — a stage-change row is scoped by `customerId` or
+// `initiativeId` instead, since neither entity belongs to one Team; exactly
+// one of `workItemId`/`customerId`/`initiativeId` is set on any given row.
 const ChangeHistorySchema = new Schema(
   {
-    workItemId: { type: Schema.Types.ObjectId, ref: "WorkItem", required: true },
-    teamId: { type: Schema.Types.ObjectId, ref: "Team", required: true },
+    workItemId: { type: Schema.Types.ObjectId, ref: "WorkItem" },
+    teamId: { type: Schema.Types.ObjectId, ref: "Team" },
+    customerId: { type: Schema.Types.ObjectId, ref: "Customer" },
+    initiativeId: { type: Schema.Types.ObjectId, ref: "Initiative" },
     memberId: { type: Schema.Types.ObjectId, ref: "Member", required: true },
     kind: { type: String, enum: CHANGE_HISTORY_KINDS, required: true },
 
@@ -23,12 +33,19 @@ const ChangeHistorySchema = new Schema(
     commentText: { type: String },
     mentions: { type: [Schema.Types.ObjectId], ref: "Member", default: undefined },
 
+    // kind === "attachment"
+    attachmentAction: { type: String, enum: ATTACHMENT_ACTIONS },
+    attachmentId: { type: Schema.Types.ObjectId, ref: "Attachment" },
+    attachmentFilename: { type: String },
+
     createdAt: { type: Date, required: true, default: Date.now },
   },
   { timestamps: false }
 );
 
 ChangeHistorySchema.index({ workItemId: 1, createdAt: 1 });
+ChangeHistorySchema.index({ customerId: 1, createdAt: 1 }, { sparse: true });
+ChangeHistorySchema.index({ initiativeId: 1, createdAt: 1 }, { sparse: true });
 
 export type ChangeHistoryDoc = InferSchemaType<typeof ChangeHistorySchema> & {
   _id: mongoose.Types.ObjectId;

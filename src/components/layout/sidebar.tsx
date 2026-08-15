@@ -14,7 +14,8 @@ import {
   ChevronRight,
   ShieldCheck,
   Users2,
-  KeyRound
+  KeyRound,
+  Blocks
 } from "lucide-react";
 import type { OrgRole } from "@/models/Member";
 
@@ -42,6 +43,7 @@ function buildNavItems(orgRole: OrgRole | null): NavItem[] {
 
   if (orgRole === "org_admin") {
     items.push({ name: "Settings & RBAC", href: "/settings/teams", icon: Settings });
+    items.push({ name: "Modules", href: "/settings/modules", icon: Blocks });
   }
 
   return items;
