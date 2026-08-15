@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { LineChart } from "lucide-react";
 import type { BurndownPoint } from "@/lib/sprint-reports";
+import { fullDateTimeTitle } from "@/lib/format-date";
 
 const WIDTH = 640;
 const HEIGHT = 220;
@@ -125,9 +126,11 @@ export function BurndownChart({
         {points.length > 1 && (
           <>
             <text x={xAt(0)} y={HEIGHT - 6} textAnchor="start" className="fill-slate text-[9px]">
+              <title>{fullDateTimeTitle(points[0].date)}</title>
               {new Date(points[0].date).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
             </text>
             <text x={xAt(points.length - 1)} y={HEIGHT - 6} textAnchor="end" className="fill-slate text-[9px]">
+              <title>{fullDateTimeTitle(points[points.length - 1].date)}</title>
               {new Date(points[points.length - 1].date).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
             </text>
           </>
@@ -136,7 +139,7 @@ export function BurndownChart({
 
       {hovered && (
         <div className="mt-1 flex items-center justify-center gap-3 text-[11px] text-ink">
-          <span className="font-medium">
+          <span className="font-medium" title={fullDateTimeTitle(hovered.date)}>
             {new Date(hovered.date).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
           </span>
           <span className="text-primary">Remaining: {hovered.remaining}</span>

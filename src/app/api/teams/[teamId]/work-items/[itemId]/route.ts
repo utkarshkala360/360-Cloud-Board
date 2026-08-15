@@ -4,15 +4,25 @@ import mongoose from "mongoose";
 import { requireTeamRole } from "@/lib/authz";
 import { requireWorkItemAccess } from "@/lib/guest-access";
 import { loadTeamWorkItem } from "@/lib/work-items";
-import { getEffectiveWorkflow, isValidStatus, isValidTransition } from "@/lib/workflow";
+import {
+  getEffectiveWorkflow,
+  isValidStatus,
+  isValidTransition,
+} from "@/lib/workflow";
 import { getFieldDefs, validateCustomFieldValues } from "@/lib/custom-fields";
-import { diffWorkItemFields, diffCustomFields, recordFieldChanges } from "@/lib/work-item-history";
+import {
+  diffWorkItemFields,
+  diffCustomFields,
+  recordFieldChanges,
+} from "@/lib/work-item-history";
 import { notifyStatusChange, notifyAssignment } from "@/lib/notifications";
 import { resolveStatusMeta } from "@/components/work-items/status-pill";
 import { PRIORITIES } from "@/lib/status-categories";
 import { Customer } from "@/models/Customer";
 import { Initiative } from "@/models/Initiative";
 import { Sprint } from "@/models/Sprint";
+import { WorkItem } from "@/models/WorkItem";
+import { validateSubtaskParent } from "@/lib/work-item-subtasks";
 
 // MB-4: a real Team role (viewer+) is checked first; a Guest with a grant
 // on this specific item (or its Initiative) gets the same read access to
@@ -25,7 +35,10 @@ export async function GET(
   const { teamId, itemId } = await params;
   const access = await requireWorkItemAccess(teamId, itemId);
   if (!access.ok) {
-    return NextResponse.json({ error: access.message }, { status: access.status });
+    return NextResponse.json(
+      { error: access.message },
+      { status: access.status }
+    );
   }
 
   return NextResponse.json({ workItem: access.item });
@@ -47,6 +60,7 @@ const patchSchema = z.object({
   // diffWorkItemFields list below — it's display metadata, not a business
   // field, so a reorder doesn't spam the audit trail with rank-change noise.
   order: z.number().finite().optional(),
+  parentId: z.string().nullable().optional(),
 });
 
 // Team Member and above may edit Work Items (Roles & Permissions Matrix).
@@ -59,12 +73,18 @@ export async function PATCH(
   const { teamId, itemId } = await params;
   const authz = await requireTeamRole(teamId, "member");
   if (!authz.ok) {
-    return NextResponse.json({ error: authz.message }, { status: authz.status });
+    return NextResponse.json(
+      { error: authz.message },
+      { status: authz.status }
+    );
   }
 
   const item = await loadTeamWorkItem(teamId, itemId);
   if (!item) {
-    return NextResponse.json({ error: "Work Item not found." }, { status: 404 });
+    return NextResponse.json(
+      { error: "Work Item not found." },
+      { status: 404 }
+    );
   }
 
   const body = await request.json().catch(() => null);
@@ -111,10 +131,13 @@ export async function PATCH(
   if (data.order !== undefined) item.order = data.order;
 
   if (data.customerId !== undefined) {
-    if (item.type === "ticket") {
-      if (!data.customerId || !mongoose.isValidObjectId(data.customerId)) {
+    // WT-1: linking a Customer is optional, including for a Ticket — a Work
+    // Item can stand on its own. Only validate when a value is actually
+    // given.
+    if (data.customerId) {
+      if (!mongoose.isValidObjectId(data.customerId)) {
         return NextResponse.json(
-          { error: "A Ticket requires a linked Customer." },
+          { error: "That Customer doesn't exist." },
           { status: 400 }
         );
       }
@@ -123,7 +146,10 @@ export async function PATCH(
         organizationId: authz.member.organizationId,
       }).lean();
       if (!customer) {
-        return NextResponse.json({ error: "That Customer doesn't exist." }, { status: 400 });
+        return NextResponse.json(
+          { error: "That Customer doesn't exist." },
+          { status: 400 }
+        );
       }
     }
     item.customerId = data.customerId || null;
@@ -132,14 +158,20 @@ export async function PATCH(
   if (data.initiativeId !== undefined) {
     if (data.initiativeId) {
       if (!mongoose.isValidObjectId(data.initiativeId)) {
-        return NextResponse.json({ error: "That Initiative doesn't exist." }, { status: 400 });
+        return NextResponse.json(
+          { error: "That Initiative doesn't exist." },
+          { status: 400 }
+        );
       }
       const initiative = await Initiative.findOne({
         _id: data.initiativeId,
         organizationId: authz.member.organizationId,
       }).lean();
       if (!initiative) {
-        return NextResponse.json({ error: "That Initiative doesn't exist." }, { status: 400 });
+        return NextResponse.json(
+          { error: "That Initiative doesn't exist." },
+          { status: 400 }
+        );
       }
     }
     item.initiativeId = data.initiativeId || null;
@@ -148,14 +180,25 @@ export async function PATCH(
   if (data.sprintId !== undefined) {
     if (data.sprintId) {
       if (!mongoose.isValidObjectId(data.sprintId)) {
-        return NextResponse.json({ error: "That Sprint doesn't exist." }, { status: 400 });
+        return NextResponse.json(
+          { error: "That Sprint doesn't exist." },
+          { status: 400 }
+        );
       }
-      const sprint = await Sprint.findOne({ _id: data.sprintId, teamId }).lean<{ status: string }>();
+      const sprint = await Sprint.findOne({ _id: data.sprintId, teamId }).lean<{
+        status: string;
+      }>();
       if (!sprint) {
-        return NextResponse.json({ error: "That Sprint doesn't exist." }, { status: 400 });
+        return NextResponse.json(
+          { error: "That Sprint doesn't exist." },
+          { status: 400 }
+        );
       }
       if (sprint.status === "completed") {
-        return NextResponse.json({ error: "Can't move an item into a completed Sprint." }, { status: 400 });
+        return NextResponse.json(
+          { error: "Can't move an item into a completed Sprint." },
+          { status: 400 }
+        );
       }
     }
     item.sprintId = data.sprintId || null;
@@ -167,9 +210,24 @@ export async function PATCH(
     } else {
       const parsedDate = new Date(data.dueDate);
       if (Number.isNaN(parsedDate.getTime())) {
-        return NextResponse.json({ error: "Invalid due date." }, { status: 400 });
+        return NextResponse.json(
+          { error: "Invalid due date." },
+          { status: 400 }
+        );
       }
       item.dueDate = parsedDate;
+    }
+  }
+
+  if (data.parentId !== undefined) {
+    if (data.parentId === null) {
+      item.parentId = null;
+    } else {
+      const validated = await validateSubtaskParent(teamId, data.parentId, itemId);
+      if (!validated.ok) {
+        return NextResponse.json({ error: validated.error }, { status: 400 });
+      }
+      item.parentId = data.parentId;
     }
   }
 
@@ -180,7 +238,8 @@ export async function PATCH(
     if (!validated.ok) {
       return NextResponse.json({ error: validated.error }, { status: 400 });
     }
-    const beforeCustomFields = (before.customFields as Record<string, unknown>) ?? {};
+    const beforeCustomFields =
+      (before.customFields as Record<string, unknown>) ?? {};
     const mergedCustomFields = { ...beforeCustomFields, ...validated.values };
     customFieldDiffs = diffCustomFields(beforeCustomFields, mergedCustomFields);
     item.customFields = mergedCustomFields;
@@ -205,7 +264,7 @@ export async function PATCH(
     ...customFieldDiffs,
   ];
 
-  await recordFieldChanges({
+  const createdHistory = await recordFieldChanges({
     workItemId: item._id,
     teamId,
     memberId: authz.member._id,
@@ -224,7 +283,11 @@ export async function PATCH(
     });
   }
   const newAssignee = item.assignee ? String(item.assignee) : null;
-  if (data.assignee !== undefined && newAssignee && newAssignee !== previousAssignee) {
+  if (
+    data.assignee !== undefined &&
+    newAssignee &&
+    newAssignee !== previousAssignee
+  ) {
     await notifyAssignment({
       organizationId: authz.member.organizationId,
       actorId: authz.member._id,
@@ -233,7 +296,15 @@ export async function PATCH(
     });
   }
 
-  return NextResponse.json({ workItem: item, changedFields: diffs.length });
+  // Phase 11: the client appends `history` directly instead of re-fetching
+  // the whole feed after every field edit (GET .../history) — this is the
+  // full set of ChangeHistory rows `recordFieldChanges` just inserted, so
+  // the response already carries everything a second round trip would.
+  return NextResponse.json({
+    workItem: item,
+    changedFields: diffs.length,
+    history: createdHistory,
+  });
 }
 
 // Team Member and above may delete Work Items (Roles & Permissions Matrix).
@@ -246,14 +317,24 @@ export async function DELETE(
   const { teamId, itemId } = await params;
   const authz = await requireTeamRole(teamId, "member");
   if (!authz.ok) {
-    return NextResponse.json({ error: authz.message }, { status: authz.status });
+    return NextResponse.json(
+      { error: authz.message },
+      { status: authz.status }
+    );
   }
 
   const item = await loadTeamWorkItem(teamId, itemId);
   if (!item) {
-    return NextResponse.json({ error: "Work Item not found." }, { status: 404 });
+    return NextResponse.json(
+      { error: "Work Item not found." },
+      { status: 404 }
+    );
   }
 
   await item.deleteOne();
+  // Sub-tasks outlive their parent — orphaned back to top-level rather than
+  // cascade-deleted, same "don't silently destroy data" principle as
+  // ChangeHistory surviving the Work Item it's about (Non-Negotiable #5).
+  await WorkItem.updateMany({ parentId: item._id }, { $set: { parentId: null } });
   return NextResponse.json({ ok: true });
 }

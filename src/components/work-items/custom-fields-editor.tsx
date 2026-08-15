@@ -8,6 +8,7 @@ import {
   CUSTOM_FIELD_TYPE_LABEL,
   type CustomFieldType,
 } from "@/lib/status-categories";
+import { Select, SelectOption } from "@/components/ui/select";
 
 type FieldRow = {
   id: string;
@@ -142,17 +143,17 @@ export function CustomFieldsEditor({
         </div>
         <div className="space-y-1.5">
           <label className="text-xs font-medium text-ink">Type</label>
-          <select
+          <Select
             value={fieldType}
-            onChange={(e) => setFieldType(e.target.value as CustomFieldType)}
+            onValueChange={(v) => setFieldType(v as CustomFieldType)}
             className={inputClass}
           >
             {CUSTOM_FIELD_TYPES.map((t) => (
-              <option key={t} value={t}>
+              <SelectOption key={t} value={t}>
                 {CUSTOM_FIELD_TYPE_LABEL[t]}
-              </option>
+              </SelectOption>
             ))}
-          </select>
+          </Select>
         </div>
         {fieldType === "dropdown" && (
           <div className="space-y-1.5">

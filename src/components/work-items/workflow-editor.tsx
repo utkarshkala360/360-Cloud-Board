@@ -7,6 +7,7 @@ import {
   STATUS_CATEGORY_LABEL,
   type StatusCategory,
 } from "@/lib/status-categories";
+import { Select, SelectOption } from "@/components/ui/select";
 
 type StatusRow = { key: string; label: string; category: StatusCategory };
 type TransitionPair = { from: string; to: string };
@@ -129,17 +130,17 @@ export function WorkflowEditor({
         </div>
         <div className="space-y-1.5">
           <label className="text-xs font-medium text-ink">Category</label>
-          <select
+          <Select
             value={newCategory}
-            onChange={(e) => setNewCategory(e.target.value as StatusCategory)}
+            onValueChange={(v) => setNewCategory(v as StatusCategory)}
             className={inputClass}
           >
             {STATUS_CATEGORIES.map((c) => (
-              <option key={c} value={c}>
+              <SelectOption key={c} value={c}>
                 {STATUS_CATEGORY_LABEL[c]}
-              </option>
+              </SelectOption>
             ))}
-          </select>
+          </Select>
         </div>
         <button
           type="button"

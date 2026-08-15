@@ -6,6 +6,8 @@ import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { PriorityBadge } from "@/components/work-items/priority-badge";
 import { StatusPill } from "@/components/work-items/status-pill";
+import { MemberHoverCard } from "@/components/ui/member-hover-card";
+import { fullDateTimeTitle } from "@/lib/format-date";
 import type { Priority, StatusCategory } from "@/lib/status-categories";
 
 // Shared card shape for the Kanban board and the Backlog list (Phase 5) —
@@ -13,6 +15,7 @@ import type { Priority, StatusCategory } from "@/lib/status-categories";
 // identically, and Support's Ticket board (Phase 6) gets this for free.
 export type BoardItem = {
   id: string;
+  key: string;
   title: string;
   status: string;
   priority: Priority;
@@ -57,6 +60,7 @@ function CardBody({
 
   return (
     <Link href={itemHref} className="block min-w-0 flex-1 py-2.5 pr-2.5">
+      <p className="text-[10px] font-mono font-medium text-slate">{item.key}</p>
       <p className="line-clamp-2 text-xs font-medium leading-snug text-ink">{item.title}</p>
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
         {statusMeta && <StatusPill label={statusMeta.label} category={statusMeta.category} />}
@@ -83,6 +87,7 @@ function CardBody({
               className={`inline-flex items-center gap-1 text-[10px] ${
                 isOverdue ? "font-medium text-status-blocked" : "text-slate"
               }`}
+              title={fullDateTimeTitle(due)}
             >
               <CalendarClock className="h-3 w-3" />
               {due.toLocaleDateString(undefined, { month: "short", day: "numeric" })}
@@ -91,12 +96,11 @@ function CardBody({
             <span />
           )}
           {item.assigneeName && (
-            <span
-              title={item.assigneeName}
-              className="flex h-5 w-5 items-center justify-center rounded-full bg-primary/10 text-[9px] font-semibold text-primary"
-            >
-              {initials(item.assigneeName)}
-            </span>
+            <MemberHoverCard name={item.assigneeName}>
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-primary/10 text-[9px] font-semibold text-primary">
+                {initials(item.assigneeName)}
+              </span>
+            </MemberHoverCard>
           )}
         </div>
       )}

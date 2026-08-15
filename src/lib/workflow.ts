@@ -1,9 +1,14 @@
 import "server-only";
+import { cache } from "react";
 import { connectDB } from "@/lib/mongodb";
 import { Workflow } from "@/models/Workflow";
 import type { StatusCategory } from "@/lib/status-categories";
 
-export type WorkflowStatus = { key: string; label: string; category: StatusCategory };
+export type WorkflowStatus = {
+  key: string;
+  label: string;
+  category: StatusCategory;
+};
 export type WorkflowTransition = { from: string; to: string };
 export type EffectiveWorkflow = {
   statuses: WorkflowStatus[];
@@ -17,7 +22,9 @@ const DEFAULT_STATUSES: WorkflowStatus[] = [
   { key: "done", label: "Done", category: "done" },
 ];
 
-export function allPairTransitions(statuses: { key: string }[]): WorkflowTransition[] {
+export function allPairTransitions(
+  statuses: { key: string }[]
+): WorkflowTransition[] {
   const transitions: WorkflowTransition[] = [];
   for (const from of statuses) {
     for (const to of statuses) {
@@ -37,23 +44,34 @@ const DEFAULT_WORKFLOW: EffectiveWorkflow = {
  * A Team is usable before anyone configures a workflow — absence of a stored
  * Workflow row for (teamId, type) falls back to the default 3-status
  * template (WF-3) rather than blocking Work Item creation.
+ *
+ * Memoized per-request via React's cache() (Phase 11) — (teamId, type) is
+ * looked up repeatedly wherever a status label/category is needed (board,
+ * detail page, dashboard's per-combo loop), so this dedupes the Workflow
+ * lookup within one request. Never shared across requests/users.
  */
-export async function getEffectiveWorkflow(
-  teamId: string,
-  type: string
-): Promise<EffectiveWorkflow> {
-  await connectDB();
-  const stored = await Workflow.findOne({ teamId, type }).lean<{
-    statuses: WorkflowStatus[];
-    transitions: WorkflowTransition[];
-  }>();
+export const getEffectiveWorkflow = cache(
+  async (teamId: string, type: string): Promise<EffectiveWorkflow> => {
+    await connectDB();
+    const stored = await Workflow.findOne({ teamId, type }).lean<{
+      statuses: WorkflowStatus[];
+      transitions: WorkflowTransition[];
+    }>();
 
-  if (!stored) return DEFAULT_WORKFLOW;
+    if (!stored) return DEFAULT_WORKFLOW;
 
-  return { statuses: stored.statuses, transitions: stored.transitions, isDefault: false };
-}
+    return {
+      statuses: stored.statuses,
+      transitions: stored.transitions,
+      isDefault: false,
+    };
+  }
+);
 
-export function isValidStatus(workflow: EffectiveWorkflow, status: string): boolean {
+export function isValidStatus(
+  workflow: EffectiveWorkflow,
+  status: string
+): boolean {
   return workflow.statuses.some((s) => s.key === status);
 }
 

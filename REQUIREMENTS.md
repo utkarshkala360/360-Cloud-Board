@@ -279,7 +279,7 @@ Every Work Item needs a full, field-level history — not just a generic "activi
 
 | ID | Requirement | Priority |
 | :--- | :--- | :--- |
-| **WT-1** | v1 ships two Work Item templates, usable by any Team: Task (general internal work) and Ticket (customer-facing, requires a linked Customer). Both get a default display label per §4.2, overridable per ORG-8. | Must |
+| **WT-1** | v1 ships two Work Item templates, usable by any Team: Task (general internal work) and Ticket (customer-facing, may optionally link a Customer — not required; a Ticket can stand on its own without linking to a Customer or any other module). Both get a default display label per §4.2, overridable per ORG-8. | Must |
 | **WT-2** | Team Admins choose which templates are enabled and add custom fields per WF-2 (QA's "Steps to Reproduce," Sales's "Deal Value," etc.) until dedicated templates ship. | Should |
 | **WT-3** | Dedicated Deal/Opportunity and Campaign/Content templates with stage-specific boards — deferred to v1.1. | Won't (v1) |
 

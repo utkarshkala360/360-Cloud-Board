@@ -6,6 +6,10 @@ import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { PRIORITIES, PRIORITY_LABEL, type StatusCategory } from "@/lib/status-categories";
 import { CustomFieldInput, type FieldDef } from "@/components/work-items/custom-field-input";
+import { LabelsInput } from "@/components/work-items/labels-input";
+import { Select, SelectOption } from "@/components/ui/select";
+import { DatePicker } from "@/components/ui/date-picker";
+import { NotOnTeamBadge } from "@/components/ui/not-on-team-badge";
 
 const inputClass =
   "h-9 w-full rounded-md border border-border bg-surface px-3 text-sm text-ink placeholder:text-slate focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary";
@@ -18,8 +22,10 @@ export function CreateWorkItemForm({
   statuses,
   fields,
   teamMembers,
+  mentionCandidates = teamMembers,
   customers,
   initiatives,
+  existingLabels = [],
 }: {
   teamId: string;
   teamName: string;
@@ -28,10 +34,16 @@ export function CreateWorkItemForm({
   statuses: { key: string; label: string; category: StatusCategory }[];
   fields: FieldDef[];
   teamMembers: { id: string; name: string }[];
+  // Wider than teamMembers on purpose — see the same prop on WorkItemDetail.
+  mentionCandidates?: { id: string; name: string }[];
   customers: { id: string; name: string }[];
   initiatives: { id: string; name: string }[];
+  // Every label ever used on this Team's Work Items — powers the chip
+  // input's autocomplete so labels stay reusable instead of re-typed.
+  existingLabels?: string[];
 }) {
   const router = useRouter();
+  const teamMemberIds = new Set(teamMembers.map((m) => m.id));
   const isTicket = type === "ticket";
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -41,24 +53,15 @@ export function CreateWorkItemForm({
   const [customerId, setCustomerId] = useState("");
   const [initiativeId, setInitiativeId] = useState("");
   const [dueDate, setDueDate] = useState("");
-  const [labelsText, setLabelsText] = useState("");
+  const [labels, setLabels] = useState<string[]>([]);
   const [customFieldValues, setCustomFieldValues] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (isTicket && !customerId) {
-      setError("A Ticket requires a linked Customer.");
-      return;
-    }
     setPending(true);
     setError(null);
-
-    const labels = labelsText
-      .split(",")
-      .map((l) => l.trim())
-      .filter(Boolean);
 
     const res = await fetch(`/api/teams/${teamId}/work-items`, {
       method: "POST",
@@ -137,41 +140,47 @@ export function CreateWorkItemForm({
         <div className="grid grid-cols-2 gap-4">
           <div className="space-y-1.5">
             <label className="text-xs font-medium text-ink">Status</label>
-            <select value={status} onChange={(e) => setStatus(e.target.value)} className={inputClass}>
+            <Select value={status} onValueChange={setStatus} className={inputClass}>
               {statuses.map((s) => (
-                <option key={s.key} value={s.key}>
+                <SelectOption key={s.key} value={s.key}>
                   {s.label}
-                </option>
+                </SelectOption>
               ))}
-            </select>
+            </Select>
           </div>
           <div className="space-y-1.5">
             <label className="text-xs font-medium text-ink">Priority</label>
-            <select value={priority} onChange={(e) => setPriority(e.target.value)} className={inputClass}>
+            <Select value={priority} onValueChange={setPriority} className={inputClass}>
               {PRIORITIES.map((p) => (
-                <option key={p} value={p}>
+                <SelectOption key={p} value={p}>
                   {PRIORITY_LABEL[p]}
-                </option>
+                </SelectOption>
               ))}
-            </select>
+            </Select>
           </div>
           <div className="space-y-1.5">
             <label className="text-xs font-medium text-ink">Assignee</label>
-            <select value={assignee} onChange={(e) => setAssignee(e.target.value)} className={inputClass}>
-              <option value="">Unassigned</option>
-              {teamMembers.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name}
-                </option>
+            <Select
+              value={assignee || "__unassigned__"}
+              onValueChange={(v) => setAssignee(v === "__unassigned__" ? "" : v)}
+              className={inputClass}
+            >
+              <SelectOption value="__unassigned__">Unassigned</SelectOption>
+              {mentionCandidates.map((m) => (
+                <SelectOption key={m.id} value={m.id}>
+                  <span className="flex items-center gap-1.5">
+                    {m.name}
+                    {!teamMemberIds.has(m.id) && <NotOnTeamBadge teamName={teamName} />}
+                  </span>
+                </SelectOption>
               ))}
-            </select>
+            </Select>
           </div>
           <div className="space-y-1.5">
             <label className="text-xs font-medium text-ink">Due date</label>
-            <input
-              type="date"
-              value={dueDate}
-              onChange={(e) => setDueDate(e.target.value)}
+            <DatePicker
+              value={dueDate || null}
+              onChange={(v) => setDueDate(v ?? "")}
               className={inputClass}
             />
           </div>
@@ -179,37 +188,37 @@ export function CreateWorkItemForm({
             <label className="text-xs font-medium text-ink">
               Initiative <span className="text-slate">(optional)</span>
             </label>
-            <select
-              value={initiativeId}
-              onChange={(e) => setInitiativeId(e.target.value)}
+            <Select
+              value={initiativeId || "__none__"}
+              onValueChange={(v) => setInitiativeId(v === "__none__" ? "" : v)}
               className={inputClass}
             >
-              <option value="">None</option>
+              <SelectOption value="__none__">None</SelectOption>
               {initiatives.map((i) => (
-                <option key={i.id} value={i.id}>
+                <SelectOption key={i.id} value={i.id}>
                   {i.name}
-                </option>
+                </SelectOption>
               ))}
-            </select>
+            </Select>
           </div>
           {isTicket && (
             <div className="space-y-1.5">
               <label className="text-xs font-medium text-ink">
-                Customer <span className="text-status-blocked">*</span>
+                Customer{" "}
+                <span className="font-normal text-slate">(optional)</span>
               </label>
-              <select
-                required
+              <Select
                 value={customerId}
-                onChange={(e) => setCustomerId(e.target.value)}
+                onValueChange={setCustomerId}
+                placeholder="Select a Customer… (optional)"
                 className={inputClass}
               >
-                <option value="">Select a Customer…</option>
                 {customers.map((c) => (
-                  <option key={c.id} value={c.id}>
+                  <SelectOption key={c.id} value={c.id}>
                     {c.name}
-                  </option>
+                  </SelectOption>
                 ))}
-              </select>
+              </Select>
               {customers.length === 0 && (
                 <p className="text-[11px] text-slate">
                   No Customers yet —{" "}
@@ -224,15 +233,8 @@ export function CreateWorkItemForm({
         </div>
 
         <div className="space-y-1.5">
-          <label className="text-xs font-medium text-ink">
-            Labels <span className="text-slate">(comma-separated)</span>
-          </label>
-          <input
-            value={labelsText}
-            onChange={(e) => setLabelsText(e.target.value)}
-            placeholder="bug, frontend"
-            className={inputClass}
-          />
+          <label className="text-xs font-medium text-ink">Labels</label>
+          <LabelsInput value={labels} onChange={setLabels} suggestions={existingLabels} />
         </div>
 
         {fields.length > 0 && (
@@ -251,6 +253,8 @@ export function CreateWorkItemForm({
                       setCustomFieldValues((prev) => ({ ...prev, [field.key]: v }))
                     }
                     teamMembers={teamMembers}
+                    mentionCandidates={mentionCandidates}
+                    teamName={teamName}
                   />
                 </div>
               ))}

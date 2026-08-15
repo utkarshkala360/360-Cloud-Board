@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { UserPlus, X, UserCog } from "lucide-react";
+import { MemberHoverCard } from "@/components/ui/member-hover-card";
 
 export type GuestGrantView = { id: string; memberName: string; memberEmail: string };
 
@@ -97,7 +98,9 @@ export function GuestAccessPanel({
           {grants.map((g) => (
             <li key={g.id} className="flex items-center justify-between py-1.5">
               <div>
-                <div className="text-xs font-medium text-ink">{g.memberName}</div>
+                <MemberHoverCard name={g.memberName} email={g.memberEmail}>
+                  <div className="text-xs font-medium text-ink">{g.memberName}</div>
+                </MemberHoverCard>
                 <div className="text-[11px] text-slate">{g.memberEmail}</div>
               </div>
               <button

@@ -14,6 +14,7 @@ const MemberSchema = new Schema({
   },
   // Absent for members who only ever sign in via an OAuth provider (Google).
   passwordHash: { type: String },
+  avatarUrl: { type: String, default: null },
   organizationId: {
     type: Schema.Types.ObjectId,
     ref: "Organization",

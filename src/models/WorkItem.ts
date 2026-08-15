@@ -11,6 +11,12 @@ const WorkItemSchema = new Schema(
     teamId: { type: Schema.Types.ObjectId, ref: "Team", required: true },
     type: { type: String, required: true, trim: true, lowercase: true },
 
+    // Human-readable, permanent identifier (e.g. "DEV-42") — assigned once at
+    // creation from an atomic per-Team counter (see nextWorkItemSeq in
+    // lib/work-item-key.ts) and never reused, even after this item is
+    // deleted.
+    key: { type: String, required: true, unique: true },
+
     title: { type: String, required: true, trim: true },
     description: { type: String, default: "" }, // Markdown
 
@@ -20,9 +26,18 @@ const WorkItemSchema = new Schema(
     assignee: { type: Schema.Types.ObjectId, ref: "Member", default: null },
     reporter: { type: Schema.Types.ObjectId, ref: "Member", required: true },
 
-    // Set only for type: "ticket" (WT-1) — enforced at the API layer, not the
-    // schema, since a generic engine can't hard-code "ticket requires this"
-    // in the shared model (ORG-4). Null for every other type.
+    // Any active Org Member (not Team-restricted, same reach as @mentions —
+    // see getOrgMentionCandidates) who wants to be notified of this item's
+    // status/assignment changes without being the assignee or reporter.
+    // Being a collaborator does NOT grant view access on its own — same
+    // "notify, don't grant access" distinction as an @mention; visibility
+    // still comes from Team membership or a Guest grant (MB-3/MB-4).
+    collaborators: { type: [Schema.Types.ObjectId], ref: "Member", default: [] },
+
+    // Optional even for type: "ticket" (WT-1) — a Work Item can stand on its
+    // own without linking to a Customer or any other module. Settable only
+    // for "ticket" at the API layer, not the schema, since a generic engine
+    // can't hard-code "ticket" here (ORG-4). Null for every other type.
     customerId: { type: Schema.Types.ObjectId, ref: "Customer", default: null },
 
     labels: { type: [String], default: [] },
@@ -42,6 +57,15 @@ const WorkItemSchema = new Schema(
     // Keyed by CustomFieldDef.key; values are loosely typed per fieldType.
     customFields: { type: Schema.Types.Mixed, default: {} },
 
+    // Sub-tasks: a Work Item pointing at another Work Item on the SAME Team
+    // (never cross-team — keeps this inside the existing Team-scoped model
+    // instead of reopening the "single Project per Team" boundary). Capped
+    // at one level deep — a parent can't itself have a parentId, and a Work
+    // Item with children of its own can't become someone else's child — see
+    // validateSubtaskParent in lib/work-item-subtasks.ts, the only place
+    // this invariant is enforced.
+    parentId: { type: Schema.Types.ObjectId, ref: "WorkItem", default: null },
+
     // Fractional rank used for Board column ordering and Backlog
     // drag-to-reorder (BD-2/BD-7). Purely a display concern — not part of
     // the audited field set in work-item-history.ts (see PATCH route).
@@ -54,6 +78,7 @@ WorkItemSchema.index({ teamId: 1, status: 1 });
 WorkItemSchema.index({ teamId: 1, type: 1, order: 1 });
 WorkItemSchema.index({ customerId: 1 });
 WorkItemSchema.index({ organizationId: 1, initiativeId: 1 });
+WorkItemSchema.index({ parentId: 1 });
 WorkItemSchema.index({ teamId: 1, sprintId: 1 });
 
 export type WorkItemDoc = InferSchemaType<typeof WorkItemSchema> & {

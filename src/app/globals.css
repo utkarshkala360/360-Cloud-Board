@@ -40,6 +40,18 @@
     --radius-sm: 6px;
     --radius-md: 8px;
     --radius-lg: 12px;
+
+    /* Elevation (Phase 12) — a small, deliberate scale, re-theming Tailwind's
+       built-in shadow-xs/sm/md/lg utilities already used across components
+       rather than adding a parallel set of names. */
+    --shadow-xs: 0 1px 2px 0 rgb(27 31 59 / 0.04);
+    --shadow-sm: 0 1px 3px 0 rgb(27 31 59 / 0.06), 0 1px 2px -1px rgb(27 31 59 / 0.06);
+    --shadow-md: 0 4px 12px -2px rgb(27 31 59 / 0.10), 0 2px 4px -2px rgb(27 31 59 / 0.06);
+    --shadow-lg: 0 12px 28px -6px rgb(27 31 59 / 0.16), 0 4px 8px -4px rgb(27 31 59 / 0.08);
+
+    /* Motion (Phase 12) — re-themes Tailwind's built-in ease-out utility;
+       durations use Tailwind's own numeric duration-* scale directly. */
+    --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   }
 }
 
@@ -67,6 +79,13 @@
   --color-status-done-bg: var(--status-done-bg);
   --color-status-blocked: var(--status-blocked);
   --color-status-blocked-bg: var(--status-blocked-bg);
+
+  --shadow-xs: var(--shadow-xs);
+  --shadow-sm: var(--shadow-sm);
+  --shadow-md: var(--shadow-md);
+  --shadow-lg: var(--shadow-lg);
+
+  --ease-out: var(--ease-out);
 }
 
 body {
@@ -79,4 +98,26 @@ body {
 
 h1, h2, h3, h4, h5, h6 {
   font-family: var(--font-jakarta), var(--font-inter), system-ui, sans-serif;
+}
+
+/* Phase 12 — shared enter/exit motion for Radix content (Dialog, Popover,
+   HoverCard). Plain keyframes instead of the tailwindcss-animate plugin,
+   which isn't a dependency here; driven off Radix's own data-state attr. */
+@keyframes overlay-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes content-pop {
+  from { opacity: 0; transform: scale(0.96) translateY(2px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+.radix-overlay {
+  animation: overlay-fade 120ms var(--ease-out) both;
+}
+.radix-content {
+  animation: content-pop 120ms var(--ease-out) both;
+  transform-origin: var(--radix-popper-transform-origin, center);
+}
+.radix-content[data-state="closed"] {
+  animation: none;
 }

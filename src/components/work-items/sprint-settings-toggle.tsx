@@ -52,12 +52,14 @@ export function SprintSettingsToggle({
         }`}
       >
         <span
-          className={`absolute top-0.5 h-5 w-5 rounded-full bg-panel shadow-xs transition-transform ${
-            enabled ? "translate-x-5" : "translate-x-0.5"
+          className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-panel shadow-xs transition-transform ${
+            enabled ? "translate-x-5" : "translate-x-0"
           }`}
         />
       </button>
-      <span className="text-xs font-medium text-ink">{enabled ? "Sprints are on" : "Sprints are off"}</span>
+      <span className="shrink-0 whitespace-nowrap text-xs font-medium text-ink">
+        {enabled ? "Sprints are on" : "Sprints are off"}
+      </span>
       {error && <p className="text-xs font-medium text-status-blocked">{error}</p>}
     </div>
   );

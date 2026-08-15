@@ -1,0 +1,231 @@
+import { redirect } from "next/navigation";
+import { ForbiddenState } from "@/components/layout/forbidden-state";
+import { WorkItemDetail } from "@/components/work-items/work-item-detail";
+import { requireWorkItemAccess } from "@/lib/guest-access";
+import { getTeamMentionCandidates, getOrgMentionCandidates } from "@/lib/work-items";
+import { getEffectiveWorkflow } from "@/lib/workflow";
+import { getFieldDefs } from "@/lib/custom-fields";
+import { connectDB } from "@/lib/mongodb";
+import { ChangeHistory, type ChangeHistoryDoc } from "@/models/ChangeHistory";
+import { Team, type TeamDoc } from "@/models/Team";
+import { Member } from "@/models/Member";
+import { Customer } from "@/models/Customer";
+import { Initiative } from "@/models/Initiative";
+import { GuestGrant, type GuestGrantDoc } from "@/models/GuestGrant";
+import { Sprint, type SprintDoc } from "@/models/Sprint";
+import { Attachment, type AttachmentDoc } from "@/models/Attachment";
+import { WorkItem } from "@/models/WorkItem";
+import { labelForTeam } from "@/lib/work-item-templates";
+import { getLinksForWorkItem } from "@/lib/work-item-links";
+
+export default async function WorkItemDetailPage({
+  params,
+}: {
+  params: Promise<{ teamId: string; itemId: string }>;
+}) {
+  const { teamId, itemId } = await params;
+  const access = await requireWorkItemAccess(teamId, itemId);
+
+  if (!access.ok && access.status === 401) {
+    redirect("/login");
+  }
+
+  if (!access.ok) {
+    return (
+      
+        <ForbiddenState
+          title={access.status === 404 ? "Team not found" : "You don't have access to this Work Item"}
+          message={
+            access.status === 404
+              ? "This Team doesn't exist or was removed."
+              : "Viewing this Work Item requires at least Team Viewer access, or a Guest grant shared with you."
+          }
+        />
+    );
+  }
+
+  const item = access.item;
+  const isGuest = access.role === "guest";
+  const canEdit = access.role === "member" || access.role === "admin";
+  const canComment = canEdit || isGuest;
+  const canManageGuests =
+    access.role === "admin" || (access.role === "member" && String(item.reporter) === String(access.member._id));
+
+  const team = await Team.findById(teamId).lean<TeamDoc>();
+  if (!team) {
+    return (
+      
+        <ForbiddenState title="Not found" message="This Work Item doesn't exist or was removed." />
+    );
+  }
+
+  const isTicket = item.type === "ticket";
+
+  const [workflow, fieldDefs, teamMembers, mentionCandidates, collaboratorMembers, subtasks, parentDoc, history, customers, initiatives, links, guestGrants, sprints, attachments, existingLabels] =
+    await Promise.all([
+      getEffectiveWorkflow(teamId, item.type),
+      getFieldDefs(teamId, item.type),
+      isGuest ? Promise.resolve([]) : getTeamMentionCandidates(teamId),
+      isGuest ? Promise.resolve([]) : getOrgMentionCandidates(String(access.member.organizationId)),
+      item.collaborators?.length
+        ? Member.find({ _id: { $in: item.collaborators } }, "name email").lean()
+        : Promise.resolve([]),
+      WorkItem.find({ parentId: itemId, teamId }, "key title status").lean(),
+      item.parentId
+        ? WorkItem.findOne({ _id: item.parentId, teamId }, "key title").lean()
+        : Promise.resolve(null),
+      ChangeHistory.find({ workItemId: itemId, teamId })
+        .sort({ createdAt: 1 })
+        .lean<ChangeHistoryDoc[]>(),
+      isTicket
+        ? Customer.find({ organizationId: access.member.organizationId }, "name")
+            .sort({ name: 1 })
+            .lean()
+        : Promise.resolve([]),
+      Initiative.find({ organizationId: access.member.organizationId }, "name").sort({ name: 1 }).lean(),
+      isGuest ? Promise.resolve([]) : getLinksForWorkItem(itemId, access.member),
+      canManageGuests
+        ? GuestGrant.find({ workItemId: itemId })
+            .populate("memberId", "name email")
+            .sort({ createdAt: 1 })
+            .lean<(GuestGrantDoc & { memberId: { _id: unknown; name: string; email: string } | null })[]>()
+        : Promise.resolve([]),
+      // BD-3: only fetched for a Team that opted into Sprints — the field
+      // itself is hidden entirely on the detail component otherwise.
+      team.sprintsEnabled
+        ? Sprint.find({ teamId }).sort({ startDate: 1 }).lean<SprintDoc[]>()
+        : Promise.resolve([]),
+      Attachment.find({ workItemId: itemId, isLatest: true, deletedAt: null })
+        .sort({ createdAt: 1 })
+        .lean<AttachmentDoc[]>(),
+      WorkItem.distinct("labels", { teamId, type: item.type }) as Promise<string[]>,
+    ]);
+
+  const referencedIds = new Set<string>();
+  if (item.assignee) referencedIds.add(String(item.assignee));
+  referencedIds.add(String(item.reporter));
+  (item.collaborators ?? []).forEach((c) => referencedIds.add(String(c)));
+  for (const h of history) {
+    referencedIds.add(String(h.memberId));
+    (h.mentions ?? []).forEach((m) => referencedIds.add(String(m)));
+    if (h.field === "collaborators") {
+      (Array.isArray(h.oldValue) ? h.oldValue : []).forEach((id) => referencedIds.add(String(id)));
+      (Array.isArray(h.newValue) ? h.newValue : []).forEach((id) => referencedIds.add(String(id)));
+    }
+  }
+  for (const a of attachments) {
+    referencedIds.add(String(a.uploadedBy));
+  }
+
+  await connectDB();
+  const referencedMembers = referencedIds.size
+    ? await Member.find({ _id: { $in: [...referencedIds] } }, "name email").lean()
+    : [];
+  const memberNames: Record<string, string> = {};
+  const memberEmails: Record<string, string> = {};
+  referencedMembers.forEach((m) => {
+    memberNames[String(m._id)] = m.name;
+    memberEmails[String(m._id)] = m.email;
+  });
+
+  const fields = fieldDefs.map((f) => ({
+    id: String(f._id),
+    key: f.key,
+    label: f.label,
+    fieldType: f.fieldType,
+    options: f.options ?? undefined,
+  }));
+
+  return (
+    
+      <WorkItemDetail
+        teamId={teamId}
+        teamName={team.name}
+        typeLabel={labelForTeam(team)}
+        canEdit={canEdit}
+        canComment={canComment}
+        isGuest={isGuest}
+        canManageGuests={canManageGuests}
+        currentMemberId={String(access.member._id)}
+        workItem={{
+          id: String(item._id),
+          key: item.key,
+          type: item.type,
+          title: item.title,
+          description: item.description,
+          status: item.status,
+          priority: item.priority,
+          assignee: item.assignee ? String(item.assignee) : null,
+          reporter: String(item.reporter),
+          labels: item.labels,
+          dueDate: item.dueDate ? new Date(item.dueDate).toISOString() : null,
+          customFields: (item.customFields as Record<string, unknown>) ?? {},
+          customerId: item.customerId ? String(item.customerId) : null,
+          initiativeId: item.initiativeId ? String(item.initiativeId) : null,
+          sprintId: item.sprintId ? String(item.sprintId) : null,
+          parentId: item.parentId ? String(item.parentId) : null,
+          createdAt: item.createdAt.toISOString(),
+          updatedAt: item.updatedAt.toISOString(),
+        }}
+        statuses={workflow.statuses}
+        transitions={workflow.transitions}
+        fields={fields}
+        teamMembers={teamMembers}
+        mentionCandidates={mentionCandidates}
+        customers={customers.map((c) => ({ id: String(c._id), name: c.name as string }))}
+        initiatives={initiatives.map((i) => ({ id: String(i._id), name: i.name as string }))}
+        sprints={sprints.map((s) => ({ id: String(s._id), name: s.name, status: s.status }))}
+        memberNames={memberNames}
+        memberEmails={memberEmails}
+        initialLinks={links}
+        initialAttachments={attachments.map((a) => ({
+          id: String(a._id),
+          filename: a.filename,
+          contentType: a.contentType,
+          size: a.size,
+          blobUrl: a.blobUrl,
+          uploadedBy: String(a.uploadedBy),
+          groupId: String(a.groupId),
+          version: a.version,
+          createdAt: a.createdAt.toISOString(),
+        }))}
+        initialHistory={history.map((h) => ({
+          id: String(h._id),
+          kind: h.kind,
+          field: h.field ?? undefined,
+          oldValue: h.oldValue,
+          newValue: h.newValue,
+          commentText: h.commentText ?? undefined,
+          mentions: (h.mentions ?? []).map(String),
+          attachmentAction: h.attachmentAction ?? undefined,
+          attachmentFilename: h.attachmentFilename ?? undefined,
+          memberId: String(h.memberId),
+          createdAt: h.createdAt.toISOString(),
+        }))}
+        initialGuestGrants={guestGrants
+          .filter((g) => g.memberId)
+          .map((g) => ({
+            id: String(g._id),
+            memberName: g.memberId!.name,
+            memberEmail: g.memberId!.email,
+          }))}
+        initialCollaborators={collaboratorMembers.map((m) => ({
+          id: String(m._id),
+          name: m.name as string,
+          email: m.email as string,
+        }))}
+        initialSubtasks={subtasks.map((s) => ({
+          id: String(s._id),
+          key: s.key as string,
+          title: s.title as string,
+          status: s.status as string,
+        }))}
+        parentRef={
+          parentDoc
+            ? { id: String(item.parentId), key: parentDoc.key as string, title: parentDoc.title as string }
+            : null
+        }
+        existingLabels={existingLabels.filter(Boolean)}
+      />
+  );
+}

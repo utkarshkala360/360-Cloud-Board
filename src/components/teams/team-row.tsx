@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Check, X, Pencil, ArrowUpRight } from "lucide-react";
 import { WORK_ITEM_TEMPLATES, TEMPLATE_LABEL } from "@/lib/work-item-templates";
+import { Select, SelectOption } from "@/components/ui/select";
 
 export function TeamRow({
   teamId,
@@ -91,18 +92,18 @@ export function TeamRow({
       </td>
       <td className="py-3 pr-4 font-mono text-xs text-slate">{slug}</td>
       <td className="py-3 pr-4">
-        <select
+        <Select
           value={primaryWorkItemType}
           disabled={isPending}
-          onChange={(e) => patch({ primaryWorkItemType: e.target.value })}
+          onValueChange={(v) => patch({ primaryWorkItemType: v })}
           className="h-8 rounded-md border border-border bg-surface px-2 text-xs text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary disabled:cursor-not-allowed disabled:opacity-60"
         >
           {WORK_ITEM_TEMPLATES.map((t) => (
-            <option key={t} value={t}>
+            <SelectOption key={t} value={t}>
               {TEMPLATE_LABEL[t]}
-            </option>
+            </SelectOption>
           ))}
-        </select>
+        </Select>
       </td>
       <td className="py-3 pr-4">
         <span

@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { UserPlus } from "lucide-react";
 import { TEAM_ROLES, type TeamRole } from "@/lib/team-roles";
+import { Select, SelectOption } from "@/components/ui/select";
 
 export function AddMemberForm({ teamId }: { teamId: string }) {
   const router = useRouter();
@@ -45,17 +46,17 @@ export function AddMemberForm({ teamId }: { teamId: string }) {
         />
         {error && <p className="mt-1.5 text-xs font-medium text-status-blocked">{error}</p>}
       </div>
-      <select
+      <Select
         value={role}
-        onChange={(e) => setRole(e.target.value as TeamRole)}
+        onValueChange={(v) => setRole(v as TeamRole)}
         className="h-9 rounded-md border border-border bg-surface px-2 text-sm text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
       >
         {TEAM_ROLES.map((r) => (
-          <option key={r} value={r}>
+          <SelectOption key={r} value={r}>
             {r[0].toUpperCase() + r.slice(1)}
-          </option>
+          </SelectOption>
         ))}
-      </select>
+      </Select>
       <button
         type="submit"
         disabled={isPending}

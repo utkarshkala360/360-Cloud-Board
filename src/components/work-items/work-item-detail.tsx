@@ -4,24 +4,74 @@ import { useRef, useState } from "react";
 import Link from "next/link";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { ArrowLeft, Pencil, Check, X, Trash2, Building2, Target, CalendarRange } from "lucide-react";
+import {
+  ArrowLeft,
+  Pencil,
+  Check,
+  X,
+  Trash2,
+  Building2,
+  Target,
+  CalendarRange,
+} from "lucide-react";
 import { useRouter } from "next/navigation";
 import { StatusPill } from "@/components/work-items/status-pill";
 import { PriorityBadge } from "@/components/work-items/priority-badge";
-import { HistoryFeed, type HistoryEntry } from "@/components/work-items/history-feed";
+import {
+  HistoryFeed,
+  type HistoryEntry,
+} from "@/components/work-items/history-feed";
 import { CommentForm } from "@/components/work-items/comment-form";
-import { CustomFieldInput, type FieldDef } from "@/components/work-items/custom-field-input";
-import { WorkItemLinksPanel, type LinkedItem } from "@/components/work-items/work-item-links-panel";
-import { AttachmentsPanel, type AttachmentView } from "@/components/work-items/attachments-panel";
-import { GuestAccessPanel, type GuestGrantView } from "@/components/access/guest-access-panel";
-import { PRIORITIES, PRIORITY_LABEL, type StatusCategory } from "@/lib/status-categories";
+import {
+  CustomFieldInput,
+  type FieldDef,
+} from "@/components/work-items/custom-field-input";
+import { LabelsInput } from "@/components/work-items/labels-input";
+import {
+  WorkItemLinksPanel,
+  type LinkedItem,
+} from "@/components/work-items/work-item-links-panel";
+import {
+  AttachmentsPanel,
+  type AttachmentView,
+} from "@/components/work-items/attachments-panel";
+import {
+  GuestAccessPanel,
+  type GuestGrantView,
+} from "@/components/access/guest-access-panel";
+import {
+  CollaboratorsPanel,
+  type CollaboratorView,
+} from "@/components/work-items/collaborators-panel";
+import {
+  SubtasksPanel,
+  type SubtaskItem,
+} from "@/components/work-items/subtasks-panel";
+import {
+  PRIORITIES,
+  PRIORITY_LABEL,
+  type StatusCategory,
+} from "@/lib/status-categories";
 import { uploadFilesFromEvent } from "@/lib/attachment-upload";
 import type { WorkflowTransition } from "@/lib/workflow";
+import { MemberHoverCard } from "@/components/ui/member-hover-card";
+import { NotOnTeamBadge } from "@/components/ui/not-on-team-badge";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Select, SelectOption } from "@/components/ui/select";
+import { DatePicker } from "@/components/ui/date-picker";
+import { fullDateTimeTitle } from "@/lib/format-date";
+import { toast } from "sonner";
 
-export type StatusOption = { key: string; label: string; category: StatusCategory };
+export type StatusOption = {
+  key: string;
+  label: string;
+  category: StatusCategory;
+};
 
 type WorkItemProps = {
   id: string;
+  key: string;
+  type: string;
   title: string;
   description: string;
   status: string;
@@ -34,6 +84,7 @@ type WorkItemProps = {
   customerId: string | null;
   initiativeId: string | null;
   sprintId: string | null;
+  parentId: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -55,14 +106,20 @@ export function WorkItemDetail({
   transitions,
   fields,
   teamMembers,
+  mentionCandidates = teamMembers,
   customers,
   initiatives,
   sprints = [],
   memberNames,
+  memberEmails = {},
   initialHistory,
   initialLinks,
   initialAttachments,
   initialGuestGrants = [],
+  initialCollaborators = [],
+  initialSubtasks = [],
+  parentRef = null,
+  existingLabels = [],
 }: {
   teamId: string;
   teamName: string;
@@ -76,32 +133,54 @@ export function WorkItemDetail({
   statuses: StatusOption[];
   transitions: WorkflowTransition[];
   fields: FieldDef[];
-  teamMembers: { id: string; name: string }[];
+  teamMembers: { id: string; name: string; email?: string }[];
+  // Wider than teamMembers on purpose — @mentions can reach any active Org
+  // Member, not just people with Team access (see getOrgMentionCandidates).
+  // Falls back to teamMembers so existing callers/tests don't need updating.
+  mentionCandidates?: { id: string; name: string; email?: string }[];
   customers: { id: string; name: string }[];
   initiatives: { id: string; name: string }[];
   // BD-3: empty for a Team that hasn't opted into Sprints — the Sprint
   // field below renders nothing at all in that case, not a disabled control.
   sprints?: { id: string; name: string; status: string }[];
   memberNames: Record<string, string>;
+  memberEmails?: Record<string, string>;
   initialHistory: HistoryEntry[];
   initialLinks: LinkedItem[];
   initialAttachments: AttachmentView[];
   initialGuestGrants?: GuestGrantView[];
+  initialCollaborators?: CollaboratorView[];
+  initialSubtasks?: SubtaskItem[];
+  parentRef?: { id: string; key: string; title: string } | null;
+  // Every label ever used on this Team's Work Items — powers the chip
+  // input's autocomplete so labels stay reusable instead of re-typed.
+  existingLabels?: string[];
 }) {
   const router = useRouter();
+  // Assignee/custom-field member pickers show every active Org Member
+  // (mentionCandidates), not just people on this Team — this set is only
+  // used to flag the ones who aren't, via NotOnTeamBadge.
+  const teamMemberIds = new Set(teamMembers.map((m) => m.id));
   const [item, setItem] = useState(initialWorkItem);
   const [history, setHistory] = useState<HistoryEntry[]>(initialHistory);
   const [names, setNames] = useState(memberNames);
+  const [emails, setEmails] = useState(memberEmails);
   const [error, setError] = useState<string | null>(null);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(item.title);
   const [editingDescription, setEditingDescription] = useState(false);
   const [descriptionDraft, setDescriptionDraft] = useState(item.description);
   const [editingLabels, setEditingLabels] = useState(false);
-  const [labelsDraft, setLabelsDraft] = useState(item.labels.join(", "));
-  const [customFieldDrafts, setCustomFieldDrafts] = useState<Record<string, string>>(
-    Object.fromEntries(fields.map((f) => [f.key, String(item.customFields[f.key] ?? "")]))
+  const [labelsDraft, setLabelsDraft] = useState<string[]>(item.labels);
+  const [customFieldDrafts, setCustomFieldDrafts] = useState<
+    Record<string, string>
+  >(
+    Object.fromEntries(
+      fields.map((f) => [f.key, String(item.customFields[f.key] ?? "")])
+    )
   );
   const descriptionRef = useRef<HTMLTextAreaElement>(null);
 
@@ -110,33 +189,37 @@ export function WorkItemDetail({
   // inserts a Markdown image/link reference at the cursor. Plain text
   // paste is left alone (no files on the clipboard/drop = default behavior).
   async function handleDescriptionFiles(files: FileList | File[]) {
-    const { markdown, errors } = await uploadFilesFromEvent(teamId, item.id, files);
+    const { markdown, errors } = await uploadFilesFromEvent(
+      teamId,
+      item.id,
+      files
+    );
     if (errors.length) setError(errors[0]);
     if (!markdown) return;
     const el = descriptionRef.current;
     const start = el?.selectionStart ?? descriptionDraft.length;
     const end = el?.selectionEnd ?? descriptionDraft.length;
-    setDescriptionDraft((prev) => `${prev.slice(0, start)}${markdown}\n${prev.slice(end)}`);
+    setDescriptionDraft(
+      (prev) => `${prev.slice(0, start)}${markdown}\n${prev.slice(end)}`
+    );
   }
 
-  async function refreshHistory() {
-    const res = await fetch(`/api/teams/${teamId}/work-items/${item.id}/history`);
-    if (!res.ok) return;
-    const data = await res.json();
-    setHistory(
-      data.history.map((h: Record<string, unknown>) => ({
-        id: String(h._id),
-        kind: h.kind,
-        field: h.field,
-        oldValue: h.oldValue,
-        newValue: h.newValue,
-        commentText: h.commentText,
-        mentions: (h.mentions as string[]) ?? [],
-        attachmentAction: h.attachmentAction,
-        attachmentFilename: h.attachmentFilename,
-        memberId: String(h.memberId),
-        createdAt: h.createdAt,
-      }))
+  function mapHistoryRows(rows: Record<string, unknown>[]): HistoryEntry[] {
+    return rows.map(
+      (h) =>
+        ({
+          id: String(h._id),
+          kind: h.kind,
+          field: h.field,
+          oldValue: h.oldValue,
+          newValue: h.newValue,
+          commentText: h.commentText,
+          mentions: (h.mentions as string[]) ?? [],
+          attachmentAction: h.attachmentAction,
+          attachmentFilename: h.attachmentFilename,
+          memberId: String(h.memberId),
+          createdAt: h.createdAt,
+        }) as HistoryEntry
     );
   }
 
@@ -158,16 +241,32 @@ export function WorkItemDetail({
       ...data.workItem,
       id: String(data.workItem._id),
       assignee: data.workItem.assignee ? String(data.workItem.assignee) : null,
-      dueDate: data.workItem.dueDate ? new Date(data.workItem.dueDate).toISOString() : null,
-      customerId: data.workItem.customerId ? String(data.workItem.customerId) : null,
-      initiativeId: data.workItem.initiativeId ? String(data.workItem.initiativeId) : null,
+      dueDate: data.workItem.dueDate
+        ? new Date(data.workItem.dueDate).toISOString()
+        : null,
+      customerId: data.workItem.customerId
+        ? String(data.workItem.customerId)
+        : null,
+      initiativeId: data.workItem.initiativeId
+        ? String(data.workItem.initiativeId)
+        : null,
     }));
     // A newly-picked assignee may not be in the initial memberNames map yet.
     if (payload.assignee) {
       const picked = teamMembers.find((m) => m.id === payload.assignee);
-      if (picked) setNames((prev) => ({ ...prev, [picked.id]: picked.name }));
+      if (picked) {
+        setNames((prev) => ({ ...prev, [picked.id]: picked.name }));
+        if (picked.email) {
+          setEmails((prev) => ({ ...prev, [picked.id]: picked.email! }));
+        }
+      }
     }
-    await refreshHistory();
+    // The PATCH response already carries the ChangeHistory rows it just
+    // wrote (oldest-first, matching GET .../history's sort) — append rather
+    // than re-fetching the whole feed.
+    if (data.history?.length) {
+      setHistory((prev) => [...prev, ...mapHistoryRows(data.history)]);
+    }
     return true;
   }
 
@@ -176,13 +275,20 @@ export function WorkItemDetail({
   );
 
   async function handleDelete() {
-    if (!confirm(`Delete "${item.title}"? This cannot be undone.`)) return;
-    const res = await fetch(`/api/teams/${teamId}/work-items/${item.id}`, { method: "DELETE" });
+    setDeleting(true);
+    const res = await fetch(`/api/teams/${teamId}/work-items/${item.id}`, {
+      method: "DELETE",
+    });
     if (res.ok) {
+      toast.success(`${typeLabel} deleted.`);
       router.push(`/teams/${teamId}/work-items`);
     } else {
       const body = await res.json().catch(() => ({}));
-      setError(body.error ?? `Could not delete this ${typeLabel}.`);
+      const message = body.error ?? `Could not delete this ${typeLabel}.`;
+      setError(message);
+      toast.error(message);
+      setDeleting(false);
+      setConfirmDeleteOpen(false);
     }
   }
 
@@ -192,9 +298,9 @@ export function WorkItemDetail({
     category: "todo" as StatusCategory,
   };
 
-  const isTicket = item.customerId !== null || customers.length > 0;
+  const isTicket = item.type === "ticket";
   const customerName = item.customerId
-    ? customers.find((c) => c.id === item.customerId)?.name ?? null
+    ? (customers.find((c) => c.id === item.customerId)?.name ?? null)
     : null;
 
   return (
@@ -204,34 +310,48 @@ export function WorkItemDetail({
           <div className="flex items-center justify-between gap-2">
             <Link
               href={isGuest ? "/guest-access" : `/teams/${teamId}/work-items`}
-              className="inline-flex items-center gap-1 text-xs font-medium text-slate hover:text-ink"
+              className="text-slate hover:text-ink inline-flex items-center gap-1 text-xs font-medium"
             >
               <ArrowLeft className="h-3 w-3" />
               {isGuest ? "My Guest Access" : `${teamName} ${typeLabel}s`}
             </Link>
             {isGuest && (
-              <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-slate">
+              <span className="bg-muted text-slate rounded-full px-2 py-0.5 text-[10px] font-medium">
                 Viewing as Guest — shared with you only
               </span>
             )}
           </div>
 
-          <div className="mt-2 flex items-start gap-1.5">
+          <p className="mt-2 font-mono text-xs font-medium text-slate">{item.key}</p>
+          {parentRef && (
+            <p className="mt-1 text-xs text-slate">
+              Sub-task of{" "}
+              <Link
+                href={`/teams/${teamId}/work-items/${parentRef.id}`}
+                className="font-medium text-primary hover:text-primary-hover"
+              >
+                {parentRef.key} — {parentRef.title}
+              </Link>
+            </p>
+          )}
+
+          <div className="mt-1 flex items-start gap-1.5">
             {editingTitle ? (
               <div className="flex flex-1 items-center gap-1.5">
                 <input
                   autoFocus
                   value={titleDraft}
                   onChange={(e) => setTitleDraft(e.target.value)}
-                  className="h-9 flex-1 rounded-md border border-border bg-surface px-2.5 font-heading text-xl font-bold text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+                  className="border-border bg-surface font-heading text-ink focus:border-primary focus:ring-primary h-9 flex-1 rounded-md border px-2.5 text-xl font-bold focus:ring-1 focus:outline-none"
                 />
                 <button
                   type="button"
                   aria-label="Save title"
                   onClick={async () => {
-                    if (await patchItem({ title: titleDraft })) setEditingTitle(false);
+                    if (await patchItem({ title: titleDraft }))
+                      setEditingTitle(false);
                   }}
-                  className="rounded-md p-1.5 text-status-done hover:bg-status-done-bg"
+                  className="text-status-done hover:bg-status-done-bg rounded-md p-1.5"
                 >
                   <Check className="h-4 w-4" />
                 </button>
@@ -242,14 +362,14 @@ export function WorkItemDetail({
                     setTitleDraft(item.title);
                     setEditingTitle(false);
                   }}
-                  className="rounded-md p-1.5 text-slate hover:bg-muted"
+                  className="text-slate hover:bg-muted rounded-md p-1.5"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
             ) : (
               <>
-                <h1 className="font-heading text-2xl font-bold tracking-tight text-ink">
+                <h1 className="font-heading text-ink text-2xl font-bold tracking-tight">
                   {item.title}
                 </h1>
                 {canEdit && (
@@ -257,7 +377,7 @@ export function WorkItemDetail({
                     type="button"
                     aria-label="Edit title"
                     onClick={() => setEditingTitle(true)}
-                    className="mt-1 rounded-md p-1 text-slate hover:bg-muted hover:text-ink"
+                    className="text-slate hover:bg-muted hover:text-ink mt-1 rounded-md p-1"
                   >
                     <Pencil className="h-3.5 w-3.5" />
                   </button>
@@ -268,21 +388,21 @@ export function WorkItemDetail({
         </div>
 
         {error && (
-          <p className="rounded-md bg-status-blocked-bg px-3 py-2 text-xs font-medium text-status-blocked">
+          <p className="bg-status-blocked-bg text-status-blocked rounded-md px-3 py-2 text-xs font-medium">
             {error}
           </p>
         )}
 
-        <div className="rounded-lg border border-border bg-panel p-5 shadow-xs">
+        <div className="border-border bg-panel rounded-lg border p-5 shadow-xs">
           <div className="mb-2 flex items-center justify-between">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate">
+            <div className="text-slate text-[11px] font-semibold tracking-wider uppercase">
               Description
             </div>
             {canEdit && !editingDescription && (
               <button
                 type="button"
                 onClick={() => setEditingDescription(true)}
-                className="text-xs font-medium text-primary hover:text-primary-hover"
+                className="text-primary hover:text-primary-hover text-xs font-medium"
               >
                 Edit
               </button>
@@ -309,7 +429,7 @@ export function WorkItemDetail({
                 }}
                 onDragOver={(e) => e.preventDefault()}
                 rows={8}
-                className="w-full resize-y rounded-md border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+                className="border-border bg-surface text-ink focus:border-primary focus:ring-primary w-full resize-y rounded-md border px-3 py-2 text-sm focus:ring-1 focus:outline-none"
               />
               <div className="flex gap-2">
                 <button
@@ -319,7 +439,7 @@ export function WorkItemDetail({
                       setEditingDescription(false);
                     }
                   }}
-                  className="inline-flex h-7 items-center rounded-md bg-primary px-2.5 text-xs font-semibold text-primary-foreground hover:bg-primary-hover"
+                  className="bg-primary text-primary-foreground hover:bg-primary-hover inline-flex h-7 items-center rounded-md px-2.5 text-xs font-semibold"
                 >
                   Save
                 </button>
@@ -329,18 +449,20 @@ export function WorkItemDetail({
                     setDescriptionDraft(item.description);
                     setEditingDescription(false);
                   }}
-                  className="inline-flex h-7 items-center rounded-md px-2.5 text-xs font-medium text-slate hover:text-ink"
+                  className="text-slate hover:text-ink inline-flex h-7 items-center rounded-md px-2.5 text-xs font-medium"
                 >
                   Cancel
                 </button>
               </div>
             </div>
           ) : item.description ? (
-            <div className="prose prose-sm max-w-none text-sm text-ink [&_a]:text-primary [&_code]:rounded [&_code]:bg-muted [&_code]:px-1">
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>{item.description}</ReactMarkdown>
+            <div className="prose prose-sm text-ink [&_a]:text-primary [&_code]:bg-muted max-w-none text-sm [&_code]:rounded [&_code]:px-1">
+              <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                {item.description}
+              </ReactMarkdown>
             </div>
           ) : (
-            <p className="text-xs text-slate">No description.</p>
+            <p className="text-slate text-xs">No description.</p>
           )}
         </div>
 
@@ -350,6 +472,7 @@ export function WorkItemDetail({
           canEdit={canEdit}
           initialAttachments={initialAttachments}
           memberNames={names}
+          memberEmails={emails}
           currentMemberId={currentMemberId}
         />
 
@@ -362,6 +485,29 @@ export function WorkItemDetail({
           />
         )}
 
+        {/* Capped one level deep (validateSubtaskParent) — a sub-task can't
+            have sub-tasks of its own, so this only renders for a top-level
+            item. */}
+        {!isGuest && !parentRef && (
+          <SubtasksPanel
+            teamId={teamId}
+            itemId={item.id}
+            itemType={item.type}
+            itemCustomerId={item.customerId}
+            typeLabel={typeLabel}
+            statuses={statuses}
+            canEdit={canEdit}
+            initialSubtasks={initialSubtasks}
+          />
+        )}
+
+        {canEdit && (
+          <CollaboratorsPanel
+            endpoint={`/api/teams/${teamId}/work-items/${item.id}/collaborators`}
+            initialCollaborators={initialCollaborators}
+          />
+        )}
+
         {canManageGuests && (
           <GuestAccessPanel
             endpoint={`/api/teams/${teamId}/work-items/${item.id}/guests`}
@@ -370,8 +516,8 @@ export function WorkItemDetail({
           />
         )}
 
-        <div className="rounded-lg border border-border bg-panel p-5 shadow-xs">
-          <div className="mb-4 text-[11px] font-semibold uppercase tracking-wider text-slate">
+        <div className="border-border bg-panel rounded-lg border p-5 shadow-xs">
+          <div className="text-slate mb-4 text-[11px] font-semibold tracking-wider uppercase">
             Activity
           </div>
           <HistoryFeed
@@ -379,13 +525,19 @@ export function WorkItemDetail({
             statuses={statuses}
             fields={fields}
             memberNames={names}
-            teamMembersForMentions={teamMembers}
+            memberEmails={emails}
+            teamMembersForMentions={mentionCandidates}
+            realTeamMemberIds={teamMemberIds}
+            teamName={teamName}
           />
           {canComment && (
-            <div className="mt-4 border-t border-border pt-4">
+            <div className="border-border mt-4 border-t pt-4">
               <CommentForm
                 teamId={teamId}
                 itemId={item.id}
+                teamMembers={mentionCandidates}
+                realTeamMemberIds={teamMemberIds}
+                teamName={teamName}
                 onSubmit={async (text) => {
                   const res = await fetch(
                     `/api/teams/${teamId}/work-items/${item.id}/comments`,
@@ -402,7 +554,10 @@ export function WorkItemDetail({
                   if (!names[currentMemberId]) {
                     setNames((prev) => ({ ...prev, [currentMemberId]: "You" }));
                   }
-                  await refreshHistory();
+                  // The POST response already carries the new comment row —
+                  // append it instead of re-fetching the whole feed (Phase 11).
+                  const { comment } = await res.json();
+                  setHistory((prev) => [...prev, ...mapHistoryRows([comment])]);
                   return {};
                 }}
               />
@@ -411,201 +566,245 @@ export function WorkItemDetail({
         </div>
       </div>
 
-      <div className="space-y-4">
-        <div className="rounded-lg border border-border bg-panel p-4 shadow-xs">
+      <div className="space-y-4 lg:sticky lg:top-8 lg:self-start">
+        <div className="border-border bg-panel rounded-lg border p-4 shadow-xs">
           <div className="space-y-3">
             <div>
-              <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-slate">
+              <div className="text-slate mb-1 text-[11px] font-semibold tracking-wider uppercase">
                 Status
               </div>
               {canEdit ? (
-                <select
+                <Select
                   value={item.status}
-                  onChange={(e) => patchItem({ status: e.target.value })}
+                  onValueChange={(v) => patchItem({ status: v })}
                   className={inputClass}
                 >
                   {statuses.map((s) => (
-                    <option
+                    <SelectOption
                       key={s.key}
                       value={s.key}
-                      disabled={s.key !== item.status && !allowedNextStatuses.has(s.key)}
+                      disabled={
+                        s.key !== item.status && !allowedNextStatuses.has(s.key)
+                      }
                     >
                       {s.label}
-                    </option>
+                    </SelectOption>
                   ))}
-                </select>
+                </Select>
               ) : (
-                <StatusPill label={statusMeta.label} category={statusMeta.category} />
+                <StatusPill
+                  label={statusMeta.label}
+                  category={statusMeta.category}
+                />
               )}
             </div>
 
             <div>
-              <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-slate">
+              <div className="text-slate mb-1 text-[11px] font-semibold tracking-wider uppercase">
                 Priority
               </div>
               {canEdit ? (
-                <select
+                <Select
                   value={item.priority}
-                  onChange={(e) => patchItem({ priority: e.target.value })}
+                  onValueChange={(v) => patchItem({ priority: v })}
                   className={inputClass}
                 >
                   {PRIORITIES.map((p) => (
-                    <option key={p} value={p}>
+                    <SelectOption key={p} value={p}>
                       {PRIORITY_LABEL[p]}
-                    </option>
+                    </SelectOption>
                   ))}
-                </select>
+                </Select>
               ) : (
-                <PriorityBadge priority={item.priority as (typeof PRIORITIES)[number]} />
+                <PriorityBadge
+                  priority={item.priority as (typeof PRIORITIES)[number]}
+                />
               )}
             </div>
 
             <div>
-              <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-slate">
+              <div className="text-slate mb-1 text-[11px] font-semibold tracking-wider uppercase">
                 Assignee
               </div>
               {canEdit ? (
-                <select
-                  value={item.assignee ?? ""}
-                  onChange={(e) => patchItem({ assignee: e.target.value || null })}
+                <Select
+                  value={item.assignee ?? "__unassigned__"}
+                  onValueChange={(v) =>
+                    patchItem({ assignee: v === "__unassigned__" ? null : v })
+                  }
                   className={inputClass}
                 >
-                  <option value="">Unassigned</option>
-                  {teamMembers.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name}
-                    </option>
+                  <SelectOption value="__unassigned__">Unassigned</SelectOption>
+                  {mentionCandidates.map((m) => (
+                    <SelectOption key={m.id} value={m.id}>
+                      <span className="flex items-center gap-1.5">
+                        {m.name}
+                        {!teamMemberIds.has(m.id) && <NotOnTeamBadge teamName={teamName} />}
+                      </span>
+                    </SelectOption>
                   ))}
-                </select>
+                </Select>
               ) : (
-                <p className="text-xs text-ink">
-                  {item.assignee ? names[item.assignee] ?? "—" : "Unassigned"}
+                <p className="text-ink flex items-center gap-1.5 text-xs">
+                  {item.assignee ? (
+                    <>
+                      <MemberHoverCard
+                        name={names[item.assignee] ?? "—"}
+                        email={emails[item.assignee]}
+                      >
+                        {names[item.assignee] ?? "—"}
+                      </MemberHoverCard>
+                      {!teamMemberIds.has(item.assignee) && (
+                        <NotOnTeamBadge teamName={teamName} />
+                      )}
+                    </>
+                  ) : (
+                    "Unassigned"
+                  )}
                 </p>
               )}
             </div>
 
             {isTicket && (
               <div>
-                <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-slate">
+                <div className="text-slate mb-1 text-[11px] font-semibold tracking-wider uppercase">
                   Customer
                 </div>
                 {canEdit ? (
-                  <select
-                    value={item.customerId ?? ""}
-                    onChange={(e) => patchItem({ customerId: e.target.value })}
+                  <Select
+                    value={item.customerId ?? "__none__"}
+                    onValueChange={(v) =>
+                      patchItem({ customerId: v === "__none__" ? null : v })
+                    }
+                    placeholder="Select a Customer…"
                     className={inputClass}
                   >
-                    {!item.customerId && <option value="">Select a Customer…</option>}
+                    <SelectOption value="__none__">No Customer</SelectOption>
                     {customers.map((c) => (
-                      <option key={c.id} value={c.id}>
+                      <SelectOption key={c.id} value={c.id}>
                         {c.name}
-                      </option>
+                      </SelectOption>
                     ))}
-                  </select>
+                  </Select>
                 ) : customerName ? (
                   <Link
                     href={`/customers/${item.customerId}`}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:text-primary-hover"
+                    className="text-primary hover:text-primary-hover inline-flex items-center gap-1 text-xs font-medium"
                   >
                     <Building2 className="h-3 w-3" />
                     {customerName}
                   </Link>
                 ) : (
-                  <p className="text-xs text-slate">—</p>
+                  <p className="text-slate text-xs">—</p>
                 )}
               </div>
             )}
 
             <div>
-              <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-slate">
+              <div className="text-slate mb-1 text-[11px] font-semibold tracking-wider uppercase">
                 Due date
               </div>
               {canEdit ? (
-                <input
-                  type="date"
-                  value={item.dueDate ? item.dueDate.slice(0, 10) : ""}
-                  onChange={(e) => patchItem({ dueDate: e.target.value || null })}
+                <DatePicker
+                  value={item.dueDate ? item.dueDate.slice(0, 10) : null}
+                  onChange={(v) => patchItem({ dueDate: v })}
                   className={inputClass}
                 />
               ) : (
-                <p className="text-xs text-ink">
-                  {item.dueDate ? new Date(item.dueDate).toLocaleDateString() : "—"}
+                <p
+                  className="text-ink text-xs"
+                  title={item.dueDate ? fullDateTimeTitle(item.dueDate) : undefined}
+                >
+                  {item.dueDate
+                    ? new Date(item.dueDate).toLocaleDateString()
+                    : "—"}
                 </p>
               )}
             </div>
 
             <div>
-              <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-slate">
+              <div className="text-slate mb-1 text-[11px] font-semibold tracking-wider uppercase">
                 Initiative
               </div>
               {canEdit ? (
-                <select
-                  value={item.initiativeId ?? ""}
-                  onChange={(e) => patchItem({ initiativeId: e.target.value || null })}
+                <Select
+                  value={item.initiativeId ?? "__none__"}
+                  onValueChange={(v) =>
+                    patchItem({ initiativeId: v === "__none__" ? null : v })
+                  }
                   className={inputClass}
                 >
-                  <option value="">None</option>
+                  <SelectOption value="__none__">None</SelectOption>
                   {initiatives.map((i) => (
-                    <option key={i.id} value={i.id}>
+                    <SelectOption key={i.id} value={i.id}>
                       {i.name}
-                    </option>
+                    </SelectOption>
                   ))}
-                </select>
+                </Select>
               ) : item.initiativeId ? (
                 <Link
                   href={`/initiatives/${item.initiativeId}`}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:text-primary-hover"
+                  className="text-primary hover:text-primary-hover inline-flex items-center gap-1 text-xs font-medium"
                 >
                   <Target className="h-3 w-3" />
-                  {initiatives.find((i) => i.id === item.initiativeId)?.name ?? "—"}
+                  {initiatives.find((i) => i.id === item.initiativeId)?.name ??
+                    "—"}
                 </Link>
               ) : (
-                <p className="text-xs text-slate">—</p>
+                <p className="text-slate text-xs">—</p>
               )}
             </div>
 
             {sprints.length > 0 && (
               <div>
-                <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-slate">
+                <div className="text-slate mb-1 text-[11px] font-semibold tracking-wider uppercase">
                   Sprint
                 </div>
                 {canEdit ? (
-                  <select
-                    value={item.sprintId ?? ""}
-                    onChange={(e) => patchItem({ sprintId: e.target.value || null })}
+                  <Select
+                    value={item.sprintId ?? "__backlog__"}
+                    onValueChange={(v) =>
+                      patchItem({ sprintId: v === "__backlog__" ? null : v })
+                    }
                     className={inputClass}
                   >
-                    <option value="">Backlog</option>
+                    <SelectOption value="__backlog__">Backlog</SelectOption>
                     {sprints.map((s) => (
-                      <option key={s.id} value={s.id} disabled={s.status === "completed" && s.id !== item.sprintId}>
+                      <SelectOption
+                        key={s.id}
+                        value={s.id}
+                        disabled={
+                          s.status === "completed" && s.id !== item.sprintId
+                        }
+                      >
                         {s.name} ({s.status})
-                      </option>
+                      </SelectOption>
                     ))}
-                  </select>
+                  </Select>
                 ) : item.sprintId ? (
                   <Link
                     href={`/teams/${teamId}/sprints/${item.sprintId}`}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:text-primary-hover"
+                    className="text-primary hover:text-primary-hover inline-flex items-center gap-1 text-xs font-medium"
                   >
                     <CalendarRange className="h-3 w-3" />
                     {sprints.find((s) => s.id === item.sprintId)?.name ?? "—"}
                   </Link>
                 ) : (
-                  <p className="text-xs text-slate">Backlog</p>
+                  <p className="text-slate text-xs">Backlog</p>
                 )}
               </div>
             )}
 
             <div>
               <div className="mb-1 flex items-center justify-between">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate">
+                <div className="text-slate text-[11px] font-semibold tracking-wider uppercase">
                   Labels
                 </div>
                 {canEdit && !editingLabels && (
                   <button
                     type="button"
                     onClick={() => setEditingLabels(true)}
-                    className="text-[10px] font-medium text-primary hover:text-primary-hover"
+                    className="text-primary hover:text-primary-hover text-[10px] font-medium"
                   >
                     Edit
                   </button>
@@ -613,34 +812,29 @@ export function WorkItemDetail({
               </div>
               {editingLabels ? (
                 <div className="space-y-1.5">
-                  <input
-                    autoFocus
+                  <LabelsInput
                     value={labelsDraft}
-                    onChange={(e) => setLabelsDraft(e.target.value)}
-                    placeholder="bug, frontend"
-                    className={inputClass}
+                    onChange={setLabelsDraft}
+                    suggestions={existingLabels}
                   />
                   <div className="flex gap-1.5">
                     <button
                       type="button"
                       onClick={async () => {
-                        const labels = labelsDraft
-                          .split(",")
-                          .map((l) => l.trim())
-                          .filter(Boolean);
-                        if (await patchItem({ labels })) setEditingLabels(false);
+                        if (await patchItem({ labels: labelsDraft }))
+                          setEditingLabels(false);
                       }}
-                      className="inline-flex h-6 items-center rounded-md bg-primary px-2 text-[10px] font-semibold text-primary-foreground hover:bg-primary-hover"
+                      className="bg-primary text-primary-foreground hover:bg-primary-hover inline-flex h-6 items-center rounded-md px-2 text-[10px] font-semibold"
                     >
                       Save
                     </button>
                     <button
                       type="button"
                       onClick={() => {
-                        setLabelsDraft(item.labels.join(", "));
+                        setLabelsDraft(item.labels);
                         setEditingLabels(false);
                       }}
-                      className="inline-flex h-6 items-center rounded-md px-2 text-[10px] font-medium text-slate hover:text-ink"
+                      className="text-slate hover:text-ink inline-flex h-6 items-center rounded-md px-2 text-[10px] font-medium"
                     >
                       Cancel
                     </button>
@@ -651,22 +845,22 @@ export function WorkItemDetail({
                   {item.labels.map((label) => (
                     <span
                       key={label}
-                      className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-slate"
+                      className="bg-muted text-slate rounded-full px-1.5 py-0.5 text-[10px] font-medium"
                     >
                       {label}
                     </span>
                   ))}
                 </div>
               ) : (
-                <p className="text-xs text-slate">None</p>
+                <p className="text-slate text-xs">None</p>
               )}
             </div>
 
             {fields.length > 0 && (
-              <div className="space-y-3 border-t border-border pt-3">
+              <div className="border-border space-y-3 border-t pt-3">
                 {fields.map((field) => (
                   <div key={field.id}>
-                    <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-slate">
+                    <div className="text-slate mb-1 text-[11px] font-semibold tracking-wider uppercase">
                       {field.label}
                     </div>
                     {canEdit ? (
@@ -674,40 +868,63 @@ export function WorkItemDetail({
                         field={field}
                         value={customFieldDrafts[field.key] ?? ""}
                         onChange={(v) => {
-                          setCustomFieldDrafts((prev) => ({ ...prev, [field.key]: v }));
-                          if (field.fieldType !== "text" && field.fieldType !== "number") {
-                            patchItem({ customFields: { [field.key]: v || null } });
+                          setCustomFieldDrafts((prev) => ({
+                            ...prev,
+                            [field.key]: v,
+                          }));
+                          if (
+                            field.fieldType !== "text" &&
+                            field.fieldType !== "number"
+                          ) {
+                            patchItem({
+                              customFields: { [field.key]: v || null },
+                            });
                           }
                         }}
                         teamMembers={teamMembers}
+                        mentionCandidates={mentionCandidates}
+                        teamName={teamName}
                       />
                     ) : (
-                      <p className="text-xs text-ink">
+                      <p className="text-ink text-xs">
                         {String(item.customFields[field.key] ?? "—")}
                       </p>
                     )}
-                    {canEdit && (field.fieldType === "text" || field.fieldType === "number") && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          patchItem({
-                            customFields: { [field.key]: customFieldDrafts[field.key] || null },
-                          })
-                        }
-                        className="mt-1 text-[10px] font-medium text-primary hover:text-primary-hover"
-                      >
-                        Save
-                      </button>
-                    )}
+                    {canEdit &&
+                      (field.fieldType === "text" ||
+                        field.fieldType === "number") && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            patchItem({
+                              customFields: {
+                                [field.key]:
+                                  customFieldDrafts[field.key] || null,
+                              },
+                            })
+                          }
+                          className="text-primary hover:text-primary-hover mt-1 text-[10px] font-medium"
+                        >
+                          Save
+                        </button>
+                      )}
                   </div>
                 ))}
               </div>
             )}
 
-            <div className="border-t border-border pt-3 text-[11px] text-slate">
-              Reported by {names[item.reporter] ?? "—"}
+            <div className="border-border text-slate border-t pt-3 text-[11px]">
+              Reported by{" "}
+              <MemberHoverCard
+                name={names[item.reporter] ?? "—"}
+                email={emails[item.reporter]}
+              >
+                {names[item.reporter] ?? "—"}
+              </MemberHoverCard>
               <br />
-              Created {new Date(item.createdAt).toLocaleDateString()}
+              <span title={fullDateTimeTitle(item.createdAt)}>
+                Created {new Date(item.createdAt).toLocaleDateString()}
+              </span>
             </div>
           </div>
         </div>
@@ -715,14 +932,24 @@ export function WorkItemDetail({
         {canEdit && (
           <button
             type="button"
-            onClick={handleDelete}
-            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-3 text-xs font-medium text-status-blocked shadow-2xs transition-colors hover:bg-status-blocked-bg"
+            onClick={() => setConfirmDeleteOpen(true)}
+            className="border-border text-status-blocked hover:bg-status-blocked-bg inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-xs font-medium shadow-2xs transition-colors"
           >
             <Trash2 className="h-3.5 w-3.5" />
             Delete {typeLabel}
           </button>
         )}
       </div>
+      <ConfirmDialog
+        open={confirmDeleteOpen}
+        onOpenChange={setConfirmDeleteOpen}
+        title={`Delete "${item.title}"?`}
+        description="This cannot be undone."
+        confirmLabel="Delete"
+        destructive
+        pending={deleting}
+        onConfirm={handleDelete}
+      />
     </div>
   );
 }

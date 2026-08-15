@@ -1,8 +1,21 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Paperclip, Upload, X, Download, History as HistoryIcon } from "lucide-react";
-import { uploadAttachment, type UploadedAttachment } from "@/lib/attachment-upload";
+import {
+  Paperclip,
+  Upload,
+  X,
+  Download,
+  History as HistoryIcon,
+} from "lucide-react";
+import {
+  uploadAttachment,
+  type UploadedAttachment,
+} from "@/lib/attachment-upload";
+import { MemberHoverCard } from "@/components/ui/member-hover-card";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { fullDateTimeTitle } from "@/lib/format-date";
+import { toast } from "sonner";
 
 export type AttachmentView = {
   id: string;
@@ -38,6 +51,7 @@ export function AttachmentsPanel({
   canEdit,
   initialAttachments,
   memberNames,
+  memberEmails = {},
   currentMemberId,
 }: {
   teamId: string;
@@ -45,21 +59,36 @@ export function AttachmentsPanel({
   canEdit: boolean;
   initialAttachments: AttachmentView[];
   memberNames: Record<string, string>;
+  memberEmails?: Record<string, string>;
   currentMemberId: string;
 }) {
   function uploaderName(uploadedBy: string): string {
     if (memberNames[uploadedBy]) return memberNames[uploadedBy];
     return uploadedBy === currentMemberId ? "You" : "Someone";
   }
-  const [attachments, setAttachments] = useState<AttachmentView[]>(initialAttachments);
+  function uploaderNode(uploadedBy: string) {
+    const name = uploaderName(uploadedBy);
+    return (
+      <MemberHoverCard name={name} email={memberEmails[uploadedBy]}>
+        {name}
+      </MemberHoverCard>
+    );
+  }
+  const [attachments, setAttachments] =
+    useState<AttachmentView[]>(initialAttachments);
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
-  const [previewUrl, setPreviewUrl] = useState<{ url: string; alt: string } | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<{
+    url: string;
+    alt: string;
+  } | null>(null);
   const [expandedGroup, setExpandedGroup] = useState<string | null>(null);
   const [versions, setVersions] = useState<AttachmentView[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const replaceInputRef = useRef<HTMLInputElement>(null);
   const [replacingId, setReplacingId] = useState<string | null>(null);
+  const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   function toView(a: UploadedAttachment): AttachmentView {
     return {
@@ -87,7 +116,11 @@ export function AttachmentsPanel({
   async function handleUpload(file: File) {
     setUploading(true);
     setError(null);
-    const { attachment, error: uploadError } = await uploadAttachment(teamId, itemId, file);
+    const { attachment, error: uploadError } = await uploadAttachment(
+      teamId,
+      itemId,
+      file
+    );
     setUploading(false);
     if (uploadError || !attachment) {
       setError(uploadError ?? "Upload failed.");
@@ -115,18 +148,24 @@ export function AttachmentsPanel({
     );
   }
 
-  async function handleDelete(attachmentId: string) {
-    if (!confirm("Delete this attachment? All earlier versions will be removed too.")) return;
+  async function handleDelete() {
+    if (!deleteTargetId) return;
+    setDeleting(true);
     const res = await fetch(
-      `/api/teams/${teamId}/work-items/${itemId}/attachments/${attachmentId}`,
+      `/api/teams/${teamId}/work-items/${itemId}/attachments/${deleteTargetId}`,
       { method: "DELETE" }
     );
+    setDeleting(false);
     if (res.ok) {
-      setAttachments((prev) => prev.filter((a) => a.id !== attachmentId));
+      setAttachments((prev) => prev.filter((a) => a.id !== deleteTargetId));
+      toast.success("Attachment deleted.");
     } else {
       const body = await res.json().catch(() => ({}));
-      setError(body.error ?? "Could not delete this attachment.");
+      const message = body.error ?? "Could not delete this attachment.";
+      setError(message);
+      toast.error(message);
     }
+    setDeleteTargetId(null);
   }
 
   async function toggleVersions(groupId: string) {
@@ -156,9 +195,9 @@ export function AttachmentsPanel({
   }
 
   return (
-    <div className="rounded-lg border border-border bg-panel p-5 shadow-xs">
+    <div className="border-border bg-panel rounded-lg border p-5 shadow-xs">
       <div className="mb-3 flex items-center justify-between">
-        <div className="text-[11px] font-semibold uppercase tracking-wider text-slate">
+        <div className="text-slate text-[11px] font-semibold tracking-wider uppercase">
           Attachments
         </div>
         {canEdit && (
@@ -167,7 +206,7 @@ export function AttachmentsPanel({
               type="button"
               disabled={uploading}
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:text-primary-hover disabled:cursor-not-allowed disabled:opacity-60"
+              className="text-primary hover:text-primary-hover inline-flex items-center gap-1 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-60"
             >
               <Upload className="h-3.5 w-3.5" />
               {uploading ? "Uploading…" : "Upload"}
@@ -187,18 +226,18 @@ export function AttachmentsPanel({
       </div>
 
       {error && (
-        <p className="mb-2 text-xs font-medium text-status-blocked">{error}</p>
+        <p className="text-status-blocked mb-2 text-xs font-medium">{error}</p>
       )}
 
       {attachments.length === 0 ? (
         <div className="py-4 text-center">
-          <div className="mx-auto mb-2 flex h-9 w-9 items-center justify-center rounded-xl bg-muted text-slate">
+          <div className="bg-muted text-slate mx-auto mb-2 flex h-9 w-9 items-center justify-center rounded-xl">
             <Paperclip className="h-4 w-4" />
           </div>
-          <p className="text-xs text-slate">No attachments yet.</p>
+          <p className="text-slate text-xs">No attachments yet.</p>
         </div>
       ) : (
-        <ul className="divide-y divide-border">
+        <ul className="divide-border divide-y">
           {attachments.map((a) => (
             <li key={a.id} className="py-2.5">
               <div className="flex items-center justify-between gap-3">
@@ -208,24 +247,30 @@ export function AttachmentsPanel({
                     <img
                       src={a.blobUrl}
                       alt={a.filename}
-                      onClick={() => setPreviewUrl({ url: a.blobUrl, alt: a.filename })}
-                      className="h-12 w-12 shrink-0 cursor-pointer rounded-md border border-border object-cover"
+                      onClick={() =>
+                        setPreviewUrl({ url: a.blobUrl, alt: a.filename })
+                      }
+                      className="border-border h-12 w-12 shrink-0 cursor-pointer rounded-md border object-cover"
                     />
                   ) : (
-                    <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-md border border-border bg-muted text-slate">
+                    <span className="border-border bg-muted text-slate flex h-12 w-12 shrink-0 items-center justify-center rounded-md border">
                       <Paperclip className="h-4 w-4" />
                     </span>
                   )}
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-ink">
+                    <p className="text-ink truncate text-sm font-medium">
                       {a.filename}
                       {a.version > 1 && (
-                        <span className="ml-1 text-[10px] font-normal text-slate">(v{a.version})</span>
+                        <span className="text-slate ml-1 text-[10px] font-normal">
+                          (v{a.version})
+                        </span>
                       )}
                     </p>
-                    <p className="text-[11px] text-slate">
-                      {formatBytes(a.size)} · {uploaderName(a.uploadedBy)} ·{" "}
-                      {new Date(a.createdAt).toLocaleDateString()}
+                    <p className="text-slate text-[11px]">
+                      {formatBytes(a.size)} · {uploaderNode(a.uploadedBy)} ·{" "}
+                      <span title={fullDateTimeTitle(a.createdAt)}>
+                        {new Date(a.createdAt).toLocaleDateString()}
+                      </span>
                     </p>
                   </div>
                 </div>
@@ -234,15 +279,17 @@ export function AttachmentsPanel({
                     type="button"
                     onClick={() => toggleVersions(a.groupId)}
                     aria-label="Version history"
-                    className="rounded-md p-1.5 text-slate hover:bg-muted hover:text-ink"
+                    className="text-slate hover:bg-muted hover:text-ink rounded-md p-1.5"
                   >
                     <HistoryIcon className="h-3.5 w-3.5" />
                   </button>
                   <a
                     href={a.blobUrl}
                     download={a.filename}
+                    target="_blank"
+                    rel="noopener noreferrer"
                     aria-label={`Download ${a.filename}`}
-                    className="rounded-md p-1.5 text-slate hover:bg-muted hover:text-ink"
+                    className="text-slate hover:bg-muted hover:text-ink rounded-md p-1.5"
                   >
                     <Download className="h-3.5 w-3.5" />
                   </a>
@@ -250,8 +297,8 @@ export function AttachmentsPanel({
                     <button
                       type="button"
                       aria-label={`Delete ${a.filename}`}
-                      onClick={() => handleDelete(a.id)}
-                      className="rounded-md p-1.5 text-slate hover:bg-status-blocked-bg hover:text-status-blocked"
+                      onClick={() => setDeleteTargetId(a.id)}
+                      className="text-slate hover:bg-status-blocked-bg hover:text-status-blocked rounded-md p-1.5"
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>
@@ -260,22 +307,31 @@ export function AttachmentsPanel({
               </div>
 
               {expandedGroup === a.groupId && (
-                <div className="mt-2 ml-14 space-y-1 border-l border-border pl-3">
+                <div className="border-border mt-2 ml-14 space-y-1 border-l pl-3">
                   {versions.length <= 1 ? (
-                    <p className="text-[11px] text-slate">No earlier versions.</p>
+                    <p className="text-slate text-[11px]">
+                      No earlier versions.
+                    </p>
                   ) : (
                     versions
                       .filter((v) => v.id !== a.id)
                       .map((v) => (
-                        <div key={v.id} className="flex items-center justify-between gap-2">
-                          <p className="text-[11px] text-slate">
-                            v{v.version} · {uploaderName(v.uploadedBy)} ·{" "}
-                            {new Date(v.createdAt).toLocaleDateString()}
+                        <div
+                          key={v.id}
+                          className="flex items-center justify-between gap-2"
+                        >
+                          <p className="text-slate text-[11px]">
+                            v{v.version} · {uploaderNode(v.uploadedBy)} ·{" "}
+                            <span title={fullDateTimeTitle(v.createdAt)}>
+                              {new Date(v.createdAt).toLocaleDateString()}
+                            </span>
                           </p>
                           <a
                             href={v.blobUrl}
                             download={v.filename}
-                            className="text-[11px] font-medium text-primary hover:text-primary-hover"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-primary hover:text-primary-hover text-[11px] font-medium"
                           >
                             Download
                           </a>
@@ -290,7 +346,7 @@ export function AttachmentsPanel({
                           setReplacingId(a.id);
                           replaceInputRef.current?.click();
                         }}
-                        className="text-[11px] font-medium text-primary hover:text-primary-hover"
+                        className="text-primary hover:text-primary-hover text-[11px] font-medium"
                       >
                         Upload new version
                       </button>
@@ -323,13 +379,13 @@ export function AttachmentsPanel({
           aria-modal="true"
           aria-label={previewUrl.alt}
           onClick={() => setPreviewUrl(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/80 p-6"
+          className="bg-ink/80 fixed inset-0 z-50 flex items-center justify-center p-6"
         >
           <button
             type="button"
             aria-label="Close preview"
             onClick={() => setPreviewUrl(null)}
-            className="absolute right-4 top-4 rounded-md bg-panel/10 p-2 text-white hover:bg-panel/20"
+            className="bg-panel/10 hover:bg-panel/20 absolute top-4 right-4 rounded-md p-2 text-white"
           >
             <X className="h-5 w-5" />
           </button>
@@ -342,6 +398,16 @@ export function AttachmentsPanel({
           />
         </div>
       )}
+      <ConfirmDialog
+        open={deleteTargetId !== null}
+        onOpenChange={(open) => !open && setDeleteTargetId(null)}
+        title="Delete this attachment?"
+        description="All earlier versions will be removed too."
+        confirmLabel="Delete"
+        destructive
+        pending={deleting}
+        onConfirm={handleDelete}
+      />
     </div>
   );
 }

@@ -7,7 +7,10 @@ import { Pencil, Check, X, Layers } from "lucide-react";
 import { StatusPill } from "@/components/work-items/status-pill";
 import { PriorityBadge } from "@/components/work-items/priority-badge";
 import { GuestAccessPanel, type GuestGrantView } from "@/components/access/guest-access-panel";
+import { MemberHoverCard } from "@/components/ui/member-hover-card";
+import { Select, SelectOption } from "@/components/ui/select";
 import { LIFECYCLE_STAGES, lifecycleStageLabel } from "@/lib/module-stages";
+import { fullDateTimeTitle } from "@/lib/format-date";
 import type { StatusCategory, Priority } from "@/lib/status-categories";
 
 export type StageHistoryEntry = {
@@ -235,18 +238,18 @@ export function InitiativeDetail({
               Lifecycle Stage
             </div>
             {isOrgAdmin ? (
-              <select
+              <Select
                 value={lifecycleStage ?? ""}
-                onChange={(e) => setStage(e.target.value)}
+                onValueChange={setStage}
+                placeholder="Not set"
                 className="h-8 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
               >
-                {!lifecycleStage && <option value="">Not set</option>}
                 {LIFECYCLE_STAGES.map((s) => (
-                  <option key={s.key} value={s.key}>
+                  <SelectOption key={s.key} value={s.key}>
                     {s.label}
-                  </option>
+                  </SelectOption>
                 ))}
-              </select>
+              </Select>
             ) : (
               <span className="inline-flex items-center rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
                 {lifecycleStageLabel(lifecycleStage)}
@@ -256,9 +259,14 @@ export function InitiativeDetail({
               <ul className="mt-3 space-y-1.5 border-t border-border pt-3">
                 {stageHistory.map((h) => (
                   <li key={h.id} className="text-[11px] text-slate">
-                    <span className="font-medium text-ink">{h.memberName}</span> moved{" "}
+                    <MemberHoverCard name={h.memberName}>
+                      <span className="font-medium text-ink">{h.memberName}</span>
+                    </MemberHoverCard>{" "}
+                    moved{" "}
                     {lifecycleStageLabel(h.oldValue)} → {lifecycleStageLabel(h.newValue)} ·{" "}
-                    {new Date(h.createdAt).toLocaleDateString()}
+                    <span title={fullDateTimeTitle(h.createdAt)}>
+                      {new Date(h.createdAt).toLocaleDateString()}
+                    </span>
                   </li>
                 ))}
               </ul>

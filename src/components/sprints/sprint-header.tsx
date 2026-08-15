@@ -4,6 +4,9 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Play, CheckCircle2, Pencil, Check, X } from "lucide-react";
 import { SPRINT_STATUS_LABEL, type SprintStatus } from "@/lib/sprint-status";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { fullDateTimeTitle } from "@/lib/format-date";
+import { toast } from "sonner";
 
 const STATUS_BADGE: Record<SprintStatus, string> = {
   planned: "bg-muted text-slate",
@@ -42,6 +45,7 @@ export function SprintHeader({
   const [goalDraft, setGoalDraft] = useState(initialGoal);
   const [error, setError] = useState<string | null>(null);
   const [isBusy, setIsBusy] = useState(false);
+  const [confirmCompleteOpen, setConfirmCompleteOpen] = useState(false);
 
   async function saveEdit() {
     setError(null);
@@ -65,11 +69,15 @@ export function SprintHeader({
     setIsBusy(true);
     const res = await fetch(`/api/teams/${teamId}/sprints/${sprintId}/${action}`, { method: "POST" });
     setIsBusy(false);
+    setConfirmCompleteOpen(false);
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
-      setError(body.error ?? "Something went wrong.");
+      const message = body.error ?? "Something went wrong.";
+      setError(message);
+      toast.error(message);
       return;
     }
+    toast.success(action === "start" ? "Sprint started." : "Sprint completed.");
     router.refresh();
   }
 
@@ -128,7 +136,9 @@ export function SprintHeader({
                 </div>
                 {goal && <p className="mt-1 text-xs text-slate">{goal}</p>}
                 <p className="mt-1 text-[11px] text-slate">
-                  {fmt(startDate)} – {fmt(endDate)}
+                  <span title={fullDateTimeTitle(startDate)}>{fmt(startDate)}</span>
+                  {" – "}
+                  <span title={fullDateTimeTitle(endDate)}>{fmt(endDate)}</span>
                 </p>
               </div>
               {canManage && status === "planned" && (
@@ -161,11 +171,7 @@ export function SprintHeader({
               <button
                 type="button"
                 disabled={isBusy}
-                onClick={() => {
-                  if (confirm("Complete this Sprint? Incomplete items will roll over to the next Sprint or the backlog.")) {
-                    runAction("complete");
-                  }
-                }}
+                onClick={() => setConfirmCompleteOpen(true)}
                 className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-panel px-3 text-xs font-semibold text-ink shadow-2xs hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <CheckCircle2 className="h-3.5 w-3.5" /> Complete Sprint
@@ -174,6 +180,15 @@ export function SprintHeader({
           </div>
         )}
       </div>
+      <ConfirmDialog
+        open={confirmCompleteOpen}
+        onOpenChange={setConfirmCompleteOpen}
+        title="Complete this Sprint?"
+        description="Incomplete items will roll over to the next Sprint or the backlog."
+        confirmLabel="Complete"
+        pending={isBusy}
+        onConfirm={() => runAction("complete")}
+      />
     </div>
   );
 }

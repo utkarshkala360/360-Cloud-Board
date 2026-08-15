@@ -2,7 +2,7 @@
 // (client, for live highlighting) and the comment API route (server, to
 // resolve @mentions into Member ids for the history record).
 
-export type MentionableMember = { id: string; name: string };
+export type MentionableMember = { id: string; name: string; email?: string };
 
 /**
  * Matches "@Full Name" against known Team members (case-insensitive, longest

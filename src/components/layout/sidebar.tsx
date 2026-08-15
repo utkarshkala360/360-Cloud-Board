@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -10,14 +10,12 @@ import {
   Target,
   Building2,
   Settings,
-  Layers,
-  ChevronRight,
-  ShieldCheck,
   Users2,
   KeyRound,
   Blocks
 } from "lucide-react";
 import type { OrgRole } from "@/models/Member";
+import { Logo, LogoMark } from "./logo";
 
 interface NavItem {
   name: string;
@@ -49,101 +47,124 @@ function buildNavItems(orgRole: OrgRole | null): NavItem[] {
   return items;
 }
 
+// Collapses to a fixed icon rail and expands on hover. The rail's layout
+// width is reserved by a same-sized spacer sibling so the real <aside> can be
+// `fixed` and grow wider on hover as an overlay, without ever resizing (or
+// reflowing) the main content next to it.
+const RAIL_WIDTH = "w-16";
+const EXPANDED_WIDTH = "w-64";
+
+// Every label/trailing element below stays mounted in both states — only its
+// opacity (and the ancestor <aside>'s width) changes. Conditionally
+// mounting/unmounting them was what made the hover expand feel glitchy: text
+// would pop in abruptly instead of fading in as the rail widened. Likewise,
+// `justify-content` never toggles anywhere (it isn't animatable), so nothing
+// snaps mid-transition — every row stays `justify-start` and pushes trailing
+// content right with `ml-auto` instead.
+const FADE = "transition-opacity duration-200 ease-in-out";
+const MORPH = "transition-all duration-200 ease-in-out";
+
 export function Sidebar({ orgRole = null }: { orgRole?: OrgRole | null }) {
   const navItems = buildNavItems(orgRole);
   const pathname = usePathname();
+  const [expanded, setExpanded] = useState(false);
 
   return (
-    <aside className="w-64 shrink-0 border-r border-border bg-panel flex flex-col justify-between min-h-[calc(100vh-3.5rem)]">
-      {/* Upper Navigation */}
-      <div className="p-3 space-y-6">
-        {/* Team Selector Placeholder */}
-        <div className="rounded-lg border border-border/80 bg-surface/60 p-2.5">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate px-1 mb-1">
-            Current Context
-          </div>
-          <button
-            type="button"
-            disabled
-            title="Team switching arrives once boards are Team-scoped"
-            className="flex w-full cursor-not-allowed items-center justify-between rounded-md bg-panel px-2.5 py-1.5 text-xs font-medium text-ink opacity-60 shadow-2xs border border-border"
-          >
-            <div className="flex items-center gap-2">
-              <span className="h-2 w-2 rounded-full bg-primary" />
-              <span>Engineering (Dev)</span>
+    <>
+      <div className={`${RAIL_WIDTH} shrink-0`} aria-hidden="true" />
+      <aside
+        onMouseEnter={() => setExpanded(true)}
+        onMouseLeave={() => setExpanded(false)}
+        className={`fixed top-14 left-0 z-40 flex h-[calc(100vh-3.5rem)] flex-col justify-between overflow-hidden border-r border-border bg-panel ${MORPH} ${
+          expanded ? `${EXPANDED_WIDTH} shadow-lg` : RAIL_WIDTH
+        }`}
+      >
+        {/* Upper Navigation */}
+        <div className="space-y-6 p-3">
+          {/* Primary Links */}
+          <nav className="space-y-1">
+            <div
+              className={`mb-2 truncate px-3 text-[11px] font-semibold tracking-wider text-slate uppercase ${FADE} ${
+                expanded ? "opacity-100" : "opacity-0"
+              }`}
+            >
+              Navigation
             </div>
-            <ChevronRight className="h-3.5 w-3.5 text-slate" />
-          </button>
-        </div>
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const isActive =
+                item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
 
-        {/* Primary Links */}
-        <nav className="space-y-1">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate px-3 mb-2">
-            Navigation
-          </div>
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const isActive =
-              item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
-
-            if (item.comingSoon) {
-              return (
-                <div
-                  key={item.name}
-                  title={`${item.name} isn't built yet`}
-                  aria-disabled="true"
-                  className="group flex cursor-not-allowed items-center justify-between rounded-md px-3 py-2 text-xs font-medium text-slate opacity-60"
-                >
-                  <div className="flex items-center gap-2.5">
-                    <Icon className="h-4 w-4 text-slate" />
-                    <span>{item.name}</span>
+              if (item.comingSoon) {
+                return (
+                  <div
+                    key={item.name}
+                    title={`${item.name} isn't built yet`}
+                    aria-disabled="true"
+                    className="flex cursor-not-allowed items-center gap-2.5 overflow-hidden rounded-md px-3 py-2 text-xs font-medium text-slate opacity-60"
+                  >
+                    <Icon className="h-4 w-4 shrink-0 text-slate" />
+                    <span className={`truncate ${FADE} ${expanded ? "opacity-100" : "opacity-0"}`}>
+                      {item.name}
+                    </span>
+                    <span
+                      className={`ml-auto shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-slate ${FADE} ${
+                        expanded ? "opacity-100" : "opacity-0"
+                      }`}
+                    >
+                      {item.comingSoon}
+                    </span>
                   </div>
-                  <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-slate">
-                    {item.comingSoon}
+                );
+              }
+
+              return (
+                <Link
+                  key={item.name}
+                  href={item.href}
+                  title={!expanded ? item.name : undefined}
+                  className={`group flex items-center gap-2.5 overflow-hidden rounded-md px-3 py-2 text-xs font-medium transition-colors ${
+                    isActive
+                      ? "bg-primary/10 font-semibold text-primary"
+                      : "text-slate hover:bg-muted hover:text-ink"
+                  }`}
+                >
+                  <Icon
+                    className={`h-4 w-4 shrink-0 ${isActive ? "text-primary" : "text-slate group-hover:text-ink"}`}
+                  />
+                  <span className={`truncate ${FADE} ${expanded ? "opacity-100" : "opacity-0"}`}>
+                    {item.name}
                   </span>
-                </div>
+                  {item.badge && (
+                    <span
+                      className={`ml-auto shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-slate ${FADE} ${
+                        expanded ? "opacity-100" : "opacity-0"
+                      }`}
+                    >
+                      {item.badge}
+                    </span>
+                  )}
+                </Link>
               );
-            }
+            })}
+          </nav>
+        </div>
 
-            return (
-              <Link
-                key={item.name}
-                href={item.href}
-                className={`group flex items-center justify-between rounded-md px-3 py-2 text-xs font-medium transition-colors ${
-                  isActive
-                    ? "bg-primary/10 text-primary font-semibold"
-                    : "text-ink hover:bg-muted text-slate hover:text-ink"
-                }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <Icon className={`h-4 w-4 ${isActive ? "text-primary" : "text-slate group-hover:text-ink"}`} />
-                  <span>{item.name}</span>
-                </div>
-                {item.badge && (
-                  <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-slate">
-                    {item.badge}
-                  </span>
-                )}
-              </Link>
-            );
-          })}
-        </nav>
-      </div>
-
-      {/* Footer / System Status */}
-      <div className="p-3 border-t border-border bg-surface/40">
-        <div className="flex items-center justify-between text-[11px] text-slate px-2 py-1">
-          <div className="flex items-center gap-1.5">
-            <ShieldCheck className="h-3.5 w-3.5 text-status-done" />
-            <span className="font-medium text-ink">Serverless RBAC</span>
+        {/* Footer / Brand mark — both marks stay mounted, stacked, and
+            crossfade so the swap never pops. */}
+        <div className="relative flex h-16 shrink-0 items-center justify-center overflow-hidden border-t border-border bg-surface/40">
+          <div
+            className={`absolute inset-0 flex items-center justify-center ${FADE} ${
+              expanded ? "opacity-0" : "opacity-100"
+            }`}
+          >
+            <LogoMark className="h-9 w-9" />
           </div>
-          <span className="text-[10px] font-mono text-slate">v0.5-p9</span>
+          <div className={`${FADE} ${expanded ? "opacity-100" : "opacity-0"}`}>
+            <Logo className="h-9" />
+          </div>
         </div>
-        <div className="mt-1 flex items-center gap-1.5 px-2 text-[10px] text-slate">
-          <Layers className="h-3 w-3 text-slate" />
-          <span>Core Platform + Sprints &amp; Reporting</span>
-        </div>
-      </div>
-    </aside>
+      </aside>
+    </>
   );
 }

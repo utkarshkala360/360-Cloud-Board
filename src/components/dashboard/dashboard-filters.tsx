@@ -1,6 +1,7 @@
 "use client";
 
 import { useRouter, usePathname } from "next/navigation";
+import { Select, SelectOption } from "@/components/ui/select";
 
 const selectClass =
   "h-9 rounded-md border border-border bg-surface px-3 text-xs font-medium text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary";
@@ -34,31 +35,31 @@ export function DashboardFilters({
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <select
+      <Select
         value={currentTeam}
-        onChange={(e) => updateParam("team", e.target.value)}
+        onValueChange={(v) => updateParam("team", v)}
         className={selectClass}
       >
-        {showAllOption && <option value="all">All Teams</option>}
+        {showAllOption && <SelectOption value="all">All Teams</SelectOption>}
         {teams.map((t) => (
-          <option key={t.id} value={t.id}>
+          <SelectOption key={t.id} value={t.id}>
             {t.name}
-          </option>
+          </SelectOption>
         ))}
-      </select>
+      </Select>
 
-      <select
+      <Select
         value={currentInitiative}
-        onChange={(e) => updateParam("initiative", e.target.value)}
+        onValueChange={(v) => updateParam("initiative", v)}
         className={selectClass}
       >
-        <option value="all">All Initiatives</option>
+        <SelectOption value="all">All Initiatives</SelectOption>
         {initiatives.map((i) => (
-          <option key={i.id} value={i.id}>
+          <SelectOption key={i.id} value={i.id}>
             {i.name}
-          </option>
+          </SelectOption>
         ))}
-      </select>
+      </Select>
     </div>
   );
 }

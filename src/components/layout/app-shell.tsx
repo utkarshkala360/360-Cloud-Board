@@ -1,29 +1,40 @@
 import React from "react";
-import { auth } from "@/auth";
-import { listNotificationsForMember } from "@/lib/notifications";
+import type { Session } from "next-auth";
+import type { NotificationView } from "@/lib/notifications";
 import { TopNav } from "./top-nav";
 import { Sidebar } from "./sidebar";
 
-export async function AppShell({ children }: { children: React.ReactNode }) {
-  const session = await auth();
-
-  // Loaded server-side, per page render — same convention Phase 2 settled
-  // on for session data (pages re-render on navigation; a shared layout
-  // wouldn't), so the bell's contents are never more than one navigation
-  // stale without needing client polling.
-  const { notifications, unreadCount } = session?.user?.id
-    ? await listNotificationsForMember(session.user.id)
-    : { notifications: [], unreadCount: 0 };
-
+// Phase 11: purely presentational. Session/notifications are loaded once by
+// the shared `src/app/(app)/layout.tsx`, which — per Next.js 16 App Router
+// semantics — does not rerender on client-side navigation between sibling
+// pages, so this data is now fresh as of the last navigation *into* this
+// route subtree, not stale for an entire session; a `router.refresh()`
+// after a mutation still re-runs it, same as before.
+export function AppShell({
+  session,
+  notifications,
+  unreadCount,
+  avatarUrl = null,
+  children,
+}: {
+  session: Session | null;
+  notifications: NotificationView[];
+  unreadCount: number;
+  avatarUrl?: string | null;
+  children: React.ReactNode;
+}) {
   return (
-    <div className="min-h-screen flex flex-col bg-surface text-ink">
-      <TopNav session={session} initialNotifications={notifications} initialUnreadCount={unreadCount} />
+    <div className="bg-surface text-ink flex min-h-screen flex-col">
+      <TopNav
+        session={session}
+        initialNotifications={notifications}
+        initialUnreadCount={unreadCount}
+        avatarUrl={avatarUrl}
+      />
       <div className="flex flex-1 overflow-hidden">
         <Sidebar orgRole={session?.user?.orgRole ?? null} />
         <main className="flex-1 overflow-y-auto p-6 lg:p-8">
-          <div className="mx-auto max-w-6xl">
-            {children}
-          </div>
+          <div className="mx-auto max-w-6xl">{children}</div>
         </main>
       </div>
     </div>

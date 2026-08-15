@@ -7,6 +7,9 @@ import { Pencil, Check, X, Plus, Trash2, Ticket as TicketIcon } from "lucide-rea
 import { StatusPill } from "@/components/work-items/status-pill";
 import { PriorityBadge } from "@/components/work-items/priority-badge";
 import { JOURNEY_STAGES, journeyStageLabel } from "@/lib/module-stages";
+import { MemberHoverCard } from "@/components/ui/member-hover-card";
+import { Select, SelectOption } from "@/components/ui/select";
+import { fullDateTimeTitle } from "@/lib/format-date";
 import type { StatusCategory, Priority } from "@/lib/status-categories";
 
 type Contact = { name: string; email?: string; phone?: string };
@@ -216,18 +219,18 @@ export function CustomerDetail({
               Journey Stage
             </div>
             {isOrgAdmin ? (
-              <select
+              <Select
                 value={journeyStage ?? ""}
-                onChange={(e) => setStage(e.target.value)}
+                onValueChange={setStage}
+                placeholder="Not set"
                 className="h-8 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
               >
-                {!journeyStage && <option value="">Not set</option>}
                 {JOURNEY_STAGES.map((s) => (
-                  <option key={s.key} value={s.key}>
+                  <SelectOption key={s.key} value={s.key}>
                     {s.label}
-                  </option>
+                  </SelectOption>
                 ))}
-              </select>
+              </Select>
             ) : (
               <span className="inline-flex items-center rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
                 {journeyStageLabel(journeyStage)}
@@ -237,9 +240,14 @@ export function CustomerDetail({
               <ul className="mt-3 space-y-1.5 border-t border-border pt-3">
                 {stageHistory.map((h) => (
                   <li key={h.id} className="text-[11px] text-slate">
-                    <span className="font-medium text-ink">{h.memberName}</span> moved{" "}
+                    <MemberHoverCard name={h.memberName}>
+                      <span className="font-medium text-ink">{h.memberName}</span>
+                    </MemberHoverCard>{" "}
+                    moved{" "}
                     {journeyStageLabel(h.oldValue)} → {journeyStageLabel(h.newValue)} ·{" "}
-                    {new Date(h.createdAt).toLocaleDateString()}
+                    <span title={fullDateTimeTitle(h.createdAt)}>
+                      {new Date(h.createdAt).toLocaleDateString()}
+                    </span>
                   </li>
                 ))}
               </ul>

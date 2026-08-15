@@ -4,6 +4,7 @@ import mongoose from "mongoose";
 import { requireTeamRole } from "@/lib/authz";
 import { connectDB } from "@/lib/mongodb";
 import { WorkItem } from "@/models/WorkItem";
+import { Team } from "@/models/Team";
 import { Customer } from "@/models/Customer";
 import { Initiative } from "@/models/Initiative";
 import { Sprint } from "@/models/Sprint";
@@ -11,6 +12,8 @@ import { getEffectiveWorkflow, isValidStatus } from "@/lib/workflow";
 import { getFieldDefs, validateCustomFieldValues } from "@/lib/custom-fields";
 import { PRIORITIES } from "@/lib/status-categories";
 import { nextCreateOrder } from "@/lib/ordering";
+import { nextWorkItemSeq, formatWorkItemKey } from "@/lib/work-item-key";
+import { validateSubtaskParent } from "@/lib/work-item-subtasks";
 
 export async function GET(
   request: NextRequest,
@@ -44,6 +47,7 @@ const createSchema = z.object({
   customerId: z.string().nullable().optional(),
   initiativeId: z.string().nullable().optional(),
   sprintId: z.string().nullable().optional(),
+  parentId: z.string().nullable().optional(),
 });
 
 // Team Member and above may create Work Items (Roles & Permissions Matrix).
@@ -95,13 +99,14 @@ export async function POST(
     dueDate = parsedDate;
   }
 
-  // WT-1: the Ticket template requires a linked Customer. This is enforced
-  // here, not in the WorkItem schema — the schema stays generic for every
-  // type (ORG-4); per-type requirements live at the API boundary.
+  // WT-1: linking a Customer to a Ticket is optional — a Ticket (or any
+  // Work Item) can stand on its own, without linking to a Customer or any
+  // other module. When a customerId IS given, it's still validated at the
+  // API boundary (schema stays generic for every type, ORG-4).
   let customerId: string | null = null;
-  if (data.type === "ticket") {
-    if (!data.customerId || !mongoose.isValidObjectId(data.customerId)) {
-      return NextResponse.json({ error: "A Ticket requires a linked Customer." }, { status: 400 });
+  if (data.type === "ticket" && data.customerId) {
+    if (!mongoose.isValidObjectId(data.customerId)) {
+      return NextResponse.json({ error: "That Customer doesn't exist." }, { status: 400 });
     }
     await connectDB();
     const customer = await Customer.findOne({
@@ -151,14 +156,30 @@ export async function POST(
     sprintId = data.sprintId;
   }
 
+  // Sub-tasks: optional, validated the same way customerId/initiativeId are
+  // — the API boundary, not the schema (ORG-4).
+  let parentId: string | null = null;
+  if (data.parentId) {
+    const validated = await validateSubtaskParent(teamId, data.parentId);
+    if (!validated.ok) {
+      return NextResponse.json({ error: validated.error }, { status: 400 });
+    }
+    parentId = data.parentId;
+  }
+
   const existingOrders = await WorkItem.find({ teamId, type: data.type }, "order").lean<
     { order: number }[]
   >();
+
+  const team = await Team.findById(teamId, "slug").lean<{ slug: string }>();
+  const seq = await nextWorkItemSeq(teamId);
+  const key = formatWorkItemKey(team!.slug, seq);
 
   const workItem = await WorkItem.create({
     organizationId: authz.member.organizationId,
     teamId,
     type: data.type,
+    key,
     title: data.title,
     description: data.description ?? "",
     status,
@@ -171,6 +192,7 @@ export async function POST(
     customerId,
     initiativeId,
     sprintId,
+    parentId,
     order: nextCreateOrder(existingOrders.map((o) => o.order)),
   });
 

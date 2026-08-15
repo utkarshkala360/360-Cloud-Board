@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Plus } from "lucide-react";
+import { DatePicker } from "@/components/ui/date-picker";
 
 function isoDate(d: Date) {
   return d.toISOString().slice(0, 10);
@@ -55,18 +56,14 @@ export function SprintCreateForm({ teamId }: { teamId: string }) {
         placeholder="Goal (optional)"
         className="h-9 rounded-md border border-border bg-surface px-2.5 text-xs text-ink placeholder:text-slate focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary lg:col-span-2"
       />
-      <input
-        type="date"
+      <DatePicker
         value={startDate}
-        onChange={(e) => setStartDate(e.target.value)}
-        required
+        onChange={(v) => setStartDate(v ?? "")}
         className="h-9 rounded-md border border-border bg-surface px-2.5 text-xs text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
       />
-      <input
-        type="date"
+      <DatePicker
         value={endDate}
-        onChange={(e) => setEndDate(e.target.value)}
-        required
+        onChange={(v) => setEndDate(v ?? "")}
         className="h-9 rounded-md border border-border bg-surface px-2.5 text-xs text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
       />
       <button

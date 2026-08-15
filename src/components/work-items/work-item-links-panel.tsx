@@ -6,6 +6,9 @@ import { Link2, Plus, X, ShieldAlert } from "lucide-react";
 import { StatusPill } from "@/components/work-items/status-pill";
 import { LINK_FORM_OPTIONS } from "@/lib/link-types";
 import type { StatusCategory } from "@/lib/status-categories";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Select, SelectOption } from "@/components/ui/select";
+import { toast } from "sonner";
 
 export type LinkedItem = {
   linkId: string;
@@ -57,6 +60,8 @@ export function WorkItemLinksPanel({
   const [relation, setRelation] = useState(LINK_FORM_OPTIONS[0].value);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [removeTargetId, setRemoveTargetId] = useState<string | null>(null);
+  const [removing, setRemoving] = useState(false);
 
   async function openAdd() {
     setAdding(true);
@@ -100,14 +105,21 @@ export function WorkItemLinksPanel({
     setTargetItemId("");
   }
 
-  async function removeLink(linkId: string) {
-    if (!confirm("Remove this link?")) return;
-    const res = await fetch(`/api/teams/${teamId}/work-items/${itemId}/links/${linkId}`, {
-      method: "DELETE",
-    });
+  async function removeLink() {
+    if (!removeTargetId) return;
+    setRemoving(true);
+    const res = await fetch(
+      `/api/teams/${teamId}/work-items/${itemId}/links/${removeTargetId}`,
+      { method: "DELETE" }
+    );
+    setRemoving(false);
     if (res.ok) {
-      setLinks((prev) => prev.filter((l) => l.linkId !== linkId));
+      setLinks((prev) => prev.filter((l) => l.linkId !== removeTargetId));
+      toast.success("Link removed.");
+    } else {
+      toast.error("Could not remove that link.");
     }
+    setRemoveTargetId(null);
   }
 
   return (
@@ -166,7 +178,7 @@ export function WorkItemLinksPanel({
                   <button
                     type="button"
                     aria-label="Remove link"
-                    onClick={() => removeLink(link.linkId)}
+                    onClick={() => setRemoveTargetId(link.linkId)}
                     className="rounded-md p-1 text-slate hover:bg-status-blocked-bg hover:text-status-blocked"
                   >
                     <X className="h-3.5 w-3.5" />
@@ -183,50 +195,44 @@ export function WorkItemLinksPanel({
           <div className="flex flex-wrap items-end gap-2">
             <div className="space-y-1">
               <label className="text-[11px] font-medium text-ink">Relation</label>
-              <select
-                value={relation}
-                onChange={(e) => setRelation(e.target.value)}
-                className={inputClass}
-              >
+              <Select value={relation} onValueChange={setRelation} className={inputClass}>
                 {LINK_FORM_OPTIONS.map((o) => (
-                  <option key={o.value} value={o.value}>
+                  <SelectOption key={o.value} value={o.value}>
                     {o.label}
-                  </option>
+                  </SelectOption>
                 ))}
-              </select>
+              </Select>
             </div>
             <div className="space-y-1">
               <label className="text-[11px] font-medium text-ink">Team</label>
-              <select
+              <Select
                 value={targetTeamId}
-                onChange={(e) => selectTargetTeam(e.target.value)}
+                onValueChange={selectTargetTeam}
+                placeholder="Select a Team…"
                 className={`${inputClass} w-36`}
               >
-                <option value="">Select a Team…</option>
                 {(teams ?? []).map((t) => (
-                  <option key={t._id} value={t._id}>
+                  <SelectOption key={t._id} value={t._id}>
                     {t.name}
-                  </option>
+                  </SelectOption>
                 ))}
-              </select>
+              </Select>
             </div>
             <div className="space-y-1">
               <label className="text-[11px] font-medium text-ink">Work Item</label>
-              <select
+              <Select
                 value={targetItemId}
-                onChange={(e) => setTargetItemId(e.target.value)}
+                onValueChange={setTargetItemId}
                 disabled={!targetTeamId}
+                placeholder={targetTeamId ? "Select a Work Item…" : "Pick a Team first"}
                 className={`${inputClass} w-48 disabled:cursor-not-allowed disabled:opacity-60`}
               >
-                <option value="">
-                  {targetTeamId ? "Select a Work Item…" : "Pick a Team first"}
-                </option>
                 {targetItems.map((w) => (
-                  <option key={w._id} value={w._id}>
+                  <SelectOption key={w._id} value={w._id}>
                     {w.title}
-                  </option>
+                  </SelectOption>
                 ))}
-              </select>
+              </Select>
             </div>
           </div>
 
@@ -256,6 +262,16 @@ export function WorkItemLinksPanel({
           </div>
         </div>
       )}
+      <ConfirmDialog
+        open={removeTargetId !== null}
+        onOpenChange={(open) => !open && setRemoveTargetId(null)}
+        title="Remove this link?"
+        description="The linked Work Item itself is not affected."
+        confirmLabel="Remove"
+        destructive
+        pending={removing}
+        onConfirm={removeLink}
+      />
     </div>
   );
 }

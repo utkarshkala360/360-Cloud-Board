@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireWorkItemAccess, canCommentWithAccess } from "@/lib/guest-access";
-import { getTeamMentionCandidates } from "@/lib/work-items";
+import { getOrgMentionCandidates } from "@/lib/work-items";
 import { recordComment } from "@/lib/work-item-history";
 import { notifyMentions } from "@/lib/notifications";
 
@@ -37,13 +37,13 @@ export async function POST(
     );
   }
 
-  const teamMembers = await getTeamMentionCandidates(teamId);
+  const mentionCandidates = await getOrgMentionCandidates(String(access.member.organizationId));
   const comment = await recordComment({
     workItemId: item._id,
     teamId,
     memberId: access.member._id,
     commentText: parsed.data.text,
-    teamMembers,
+    teamMembers: mentionCandidates,
   });
 
   if (comment.mentions?.length) {

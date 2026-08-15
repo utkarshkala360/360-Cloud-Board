@@ -12,15 +12,18 @@ type Id = string | mongoose.Types.ObjectId;
 
 /**
  * Who gets notified about a change to this Work Item: its reporter and
- * assignee, plus every Guest granted access to it — either directly or via
- * its Initiative (MB-5: Guests get the exact same notification treatment
- * as any other role for items they have access to, not a lesser path).
+ * assignee, every Collaborator added to it (notify-only, same as an
+ * @mention — see the field's docstring on the WorkItem model), plus every
+ * Guest granted access to it — either directly or via its Initiative
+ * (MB-5: Guests get the exact same notification treatment as any other role
+ * for items they have access to, not a lesser path).
  */
 export async function getWatchersForWorkItem(item: WorkItemDoc): Promise<string[]> {
   await connectDB();
   const ids = new Set<string>();
   if (item.reporter) ids.add(String(item.reporter));
   if (item.assignee) ids.add(String(item.assignee));
+  (item.collaborators ?? []).forEach((c: Id) => ids.add(String(c)));
 
   const or: Record<string, unknown>[] = [{ workItemId: item._id }];
   if (item.initiativeId) or.push({ initiativeId: item.initiativeId });
