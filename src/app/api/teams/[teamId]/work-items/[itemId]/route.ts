@@ -1,0 +1,259 @@
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import mongoose from "mongoose";
+import { requireTeamRole } from "@/lib/authz";
+import { requireWorkItemAccess } from "@/lib/guest-access";
+import { loadTeamWorkItem } from "@/lib/work-items";
+import { getEffectiveWorkflow, isValidStatus, isValidTransition } from "@/lib/workflow";
+import { getFieldDefs, validateCustomFieldValues } from "@/lib/custom-fields";
+import { diffWorkItemFields, diffCustomFields, recordFieldChanges } from "@/lib/work-item-history";
+import { notifyStatusChange, notifyAssignment } from "@/lib/notifications";
+import { resolveStatusMeta } from "@/components/work-items/status-pill";
+import { PRIORITIES } from "@/lib/status-categories";
+import { Customer } from "@/models/Customer";
+import { Initiative } from "@/models/Initiative";
+import { Sprint } from "@/models/Sprint";
+
+// MB-4: a real Team role (viewer+) is checked first; a Guest with a grant
+// on this specific item (or its Initiative) gets the same read access to
+// this one item, and only this item — requireWorkItemAccess is the single
+// place that bypass is allowed to happen.
+export async function GET(
+  request: NextRequest,
+  { params }: { params: Promise<{ teamId: string; itemId: string }> }
+) {
+  const { teamId, itemId } = await params;
+  const access = await requireWorkItemAccess(teamId, itemId);
+  if (!access.ok) {
+    return NextResponse.json({ error: access.message }, { status: access.status });
+  }
+
+  return NextResponse.json({ workItem: access.item });
+}
+
+const patchSchema = z.object({
+  title: z.string().trim().min(1).max(200).optional(),
+  description: z.string().max(20000).optional(),
+  status: z.string().trim().optional(),
+  priority: z.enum(PRIORITIES).optional(),
+  assignee: z.string().nullable().optional(),
+  labels: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
+  dueDate: z.string().nullable().optional(),
+  customFields: z.record(z.string(), z.unknown()).optional(),
+  customerId: z.string().nullable().optional(),
+  initiativeId: z.string().nullable().optional(),
+  sprintId: z.string().nullable().optional(),
+  // Board/Backlog drag-to-reorder rank (BD-2/BD-7). Deliberately not in the
+  // diffWorkItemFields list below — it's display metadata, not a business
+  // field, so a reorder doesn't spam the audit trail with rank-change noise.
+  order: z.number().finite().optional(),
+});
+
+// Team Member and above may edit Work Items (Roles & Permissions Matrix).
+// Every field change is diffed and logged to the append-only ChangeHistory
+// feed (CT-1) — this is the only place a WorkItem is mutated after creation.
+export async function PATCH(
+  request: NextRequest,
+  { params }: { params: Promise<{ teamId: string; itemId: string }> }
+) {
+  const { teamId, itemId } = await params;
+  const authz = await requireTeamRole(teamId, "member");
+  if (!authz.ok) {
+    return NextResponse.json({ error: authz.message }, { status: authz.status });
+  }
+
+  const item = await loadTeamWorkItem(teamId, itemId);
+  if (!item) {
+    return NextResponse.json({ error: "Work Item not found." }, { status: 404 });
+  }
+
+  const body = await request.json().catch(() => null);
+  const parsed = patchSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.issues[0]?.message ?? "Invalid input." },
+      { status: 400 }
+    );
+  }
+  const data = parsed.data;
+  const before = item.toObject();
+  const previousAssignee = item.assignee ? String(item.assignee) : null;
+
+  let statusLabels: { oldLabel: string; newLabel: string } | null = null;
+  if (data.status !== undefined) {
+    const workflow = await getEffectiveWorkflow(teamId, item.type);
+    if (!isValidStatus(workflow, data.status)) {
+      return NextResponse.json(
+        { error: "Not a valid status for this Work Item type." },
+        { status: 400 }
+      );
+    }
+    if (!isValidTransition(workflow, item.status, data.status)) {
+      return NextResponse.json(
+        { error: `Cannot move from "${item.status}" to "${data.status}".` },
+        { status: 400 }
+      );
+    }
+    if (data.status !== item.status) {
+      statusLabels = {
+        oldLabel: resolveStatusMeta(workflow.statuses, item.status).label,
+        newLabel: resolveStatusMeta(workflow.statuses, data.status).label,
+      };
+    }
+    item.status = data.status;
+  }
+
+  if (data.title !== undefined) item.title = data.title;
+  if (data.description !== undefined) item.description = data.description;
+  if (data.priority !== undefined) item.priority = data.priority;
+  if (data.assignee !== undefined) item.assignee = data.assignee || null;
+  if (data.labels !== undefined) item.labels = data.labels;
+  if (data.order !== undefined) item.order = data.order;
+
+  if (data.customerId !== undefined) {
+    if (item.type === "ticket") {
+      if (!data.customerId || !mongoose.isValidObjectId(data.customerId)) {
+        return NextResponse.json(
+          { error: "A Ticket requires a linked Customer." },
+          { status: 400 }
+        );
+      }
+      const customer = await Customer.findOne({
+        _id: data.customerId,
+        organizationId: authz.member.organizationId,
+      }).lean();
+      if (!customer) {
+        return NextResponse.json({ error: "That Customer doesn't exist." }, { status: 400 });
+      }
+    }
+    item.customerId = data.customerId || null;
+  }
+
+  if (data.initiativeId !== undefined) {
+    if (data.initiativeId) {
+      if (!mongoose.isValidObjectId(data.initiativeId)) {
+        return NextResponse.json({ error: "That Initiative doesn't exist." }, { status: 400 });
+      }
+      const initiative = await Initiative.findOne({
+        _id: data.initiativeId,
+        organizationId: authz.member.organizationId,
+      }).lean();
+      if (!initiative) {
+        return NextResponse.json({ error: "That Initiative doesn't exist." }, { status: 400 });
+      }
+    }
+    item.initiativeId = data.initiativeId || null;
+  }
+
+  if (data.sprintId !== undefined) {
+    if (data.sprintId) {
+      if (!mongoose.isValidObjectId(data.sprintId)) {
+        return NextResponse.json({ error: "That Sprint doesn't exist." }, { status: 400 });
+      }
+      const sprint = await Sprint.findOne({ _id: data.sprintId, teamId }).lean<{ status: string }>();
+      if (!sprint) {
+        return NextResponse.json({ error: "That Sprint doesn't exist." }, { status: 400 });
+      }
+      if (sprint.status === "completed") {
+        return NextResponse.json({ error: "Can't move an item into a completed Sprint." }, { status: 400 });
+      }
+    }
+    item.sprintId = data.sprintId || null;
+  }
+
+  if (data.dueDate !== undefined) {
+    if (data.dueDate === null) {
+      item.dueDate = null;
+    } else {
+      const parsedDate = new Date(data.dueDate);
+      if (Number.isNaN(parsedDate.getTime())) {
+        return NextResponse.json({ error: "Invalid due date." }, { status: 400 });
+      }
+      item.dueDate = parsedDate;
+    }
+  }
+
+  let customFieldDiffs: ReturnType<typeof diffCustomFields> = [];
+  if (data.customFields !== undefined) {
+    const defs = await getFieldDefs(teamId, item.type);
+    const validated = validateCustomFieldValues(defs, data.customFields);
+    if (!validated.ok) {
+      return NextResponse.json({ error: validated.error }, { status: 400 });
+    }
+    const beforeCustomFields = (before.customFields as Record<string, unknown>) ?? {};
+    const mergedCustomFields = { ...beforeCustomFields, ...validated.values };
+    customFieldDiffs = diffCustomFields(beforeCustomFields, mergedCustomFields);
+    item.customFields = mergedCustomFields;
+  }
+
+  await item.save();
+  const after = item.toObject();
+
+  const diffs = [
+    ...diffWorkItemFields(before, after, [
+      "title",
+      "description",
+      "status",
+      "priority",
+      "assignee",
+      "labels",
+      "dueDate",
+      "customerId",
+      "initiativeId",
+      "sprintId",
+    ]),
+    ...customFieldDiffs,
+  ];
+
+  await recordFieldChanges({
+    workItemId: item._id,
+    teamId,
+    memberId: authz.member._id,
+    diffs,
+  });
+
+  // §7.11/MB-5: status changes and (re-)assignment notify — same treatment
+  // for a Guest watching this item as for anyone else (getWatchersForWorkItem).
+  if (statusLabels) {
+    await notifyStatusChange({
+      organizationId: authz.member.organizationId,
+      actorId: authz.member._id,
+      item,
+      oldStatusLabel: statusLabels.oldLabel,
+      newStatusLabel: statusLabels.newLabel,
+    });
+  }
+  const newAssignee = item.assignee ? String(item.assignee) : null;
+  if (data.assignee !== undefined && newAssignee && newAssignee !== previousAssignee) {
+    await notifyAssignment({
+      organizationId: authz.member.organizationId,
+      actorId: authz.member._id,
+      item,
+      assigneeId: newAssignee,
+    });
+  }
+
+  return NextResponse.json({ workItem: item, changedFields: diffs.length });
+}
+
+// Team Member and above may delete Work Items (Roles & Permissions Matrix).
+// ChangeHistory rows for this item are deliberately NOT cascade-deleted —
+// the audit trail outlives its subject (Non-Negotiable #5).
+export async function DELETE(
+  request: NextRequest,
+  { params }: { params: Promise<{ teamId: string; itemId: string }> }
+) {
+  const { teamId, itemId } = await params;
+  const authz = await requireTeamRole(teamId, "member");
+  if (!authz.ok) {
+    return NextResponse.json({ error: authz.message }, { status: authz.status });
+  }
+
+  const item = await loadTeamWorkItem(teamId, itemId);
+  if (!item) {
+    return NextResponse.json({ error: "Work Item not found." }, { status: 404 });
+  }
+
+  await item.deleteOne();
+  return NextResponse.json({ ok: true });
+}

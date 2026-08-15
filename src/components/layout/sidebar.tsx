@@ -2,37 +2,55 @@
 
 import React from "react";
 import Link from "next/link";
-import { 
-  LayoutDashboard, 
-  CheckSquare, 
-  Columns3, 
-  Target, 
-  Building2, 
-  Settings, 
+import { usePathname } from "next/navigation";
+import {
+  LayoutDashboard,
+  CheckSquare,
+  Columns3,
+  Target,
+  Building2,
+  Settings,
   Layers,
   ChevronRight,
-  ShieldCheck
+  ShieldCheck,
+  Users2,
+  KeyRound
 } from "lucide-react";
+import type { OrgRole } from "@/models/Member";
 
 interface NavItem {
   name: string;
   href: string;
   icon: React.ComponentType<{ className?: string }>;
   badge?: string;
-  active?: boolean;
   comingSoon?: string;
 }
 
-const navItems: NavItem[] = [
-  { name: "Org Dashboard", href: "/", icon: LayoutDashboard, active: true },
-  { name: "Work Items", href: "/work-items", icon: CheckSquare, comingSoon: "Phase 3" },
-  { name: "Boards & Sprints", href: "/boards", icon: Columns3, comingSoon: "Phase 4" },
-  { name: "Initiatives", href: "/initiatives", icon: Target, badge: "Module B", comingSoon: "Phase 6" },
-  { name: "Customers", href: "/customers", icon: Building2, badge: "Module A", comingSoon: "Phase 6" },
-  { name: "Settings & RBAC", href: "/settings", icon: Settings, comingSoon: "Soon" },
-];
+function buildNavItems(orgRole: OrgRole | null): NavItem[] {
+  const items: NavItem[] = [
+    { name: "Org Dashboard", href: "/dashboard", icon: LayoutDashboard },
+    { name: "My Teams", href: "/my-teams", icon: Users2 },
+    { name: "Work Items", href: "/work-items", icon: CheckSquare },
+    { name: "Boards & Sprints", href: "/boards", icon: Columns3 },
+    { name: "Initiatives", href: "/initiatives", icon: Target },
+    { name: "Customers", href: "/customers", icon: Building2 },
+    // MB-3: every Member — including one who is only ever a Guest, with no
+    // Team role anywhere — needs a way in, since Team-scoped nav items are
+    // otherwise entirely blocked for them (Non-Negotiable #9).
+    { name: "Guest Access", href: "/guest-access", icon: KeyRound },
+  ];
 
-export function Sidebar() {
+  if (orgRole === "org_admin") {
+    items.push({ name: "Settings & RBAC", href: "/settings/teams", icon: Settings });
+  }
+
+  return items;
+}
+
+export function Sidebar({ orgRole = null }: { orgRole?: OrgRole | null }) {
+  const navItems = buildNavItems(orgRole);
+  const pathname = usePathname();
+
   return (
     <aside className="w-64 shrink-0 border-r border-border bg-panel flex flex-col justify-between min-h-[calc(100vh-3.5rem)]">
       {/* Upper Navigation */}
@@ -45,7 +63,7 @@ export function Sidebar() {
           <button
             type="button"
             disabled
-            title="Team switching arrives once multi-team data exists"
+            title="Team switching arrives once boards are Team-scoped"
             className="flex w-full cursor-not-allowed items-center justify-between rounded-md bg-panel px-2.5 py-1.5 text-xs font-medium text-ink opacity-60 shadow-2xs border border-border"
           >
             <div className="flex items-center gap-2">
@@ -63,12 +81,14 @@ export function Sidebar() {
           </div>
           {navItems.map((item) => {
             const Icon = item.icon;
+            const isActive =
+              item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
 
             if (item.comingSoon) {
               return (
                 <div
                   key={item.name}
-                  title={`${item.name} lands in ${item.comingSoon}`}
+                  title={`${item.name} isn't built yet`}
                   aria-disabled="true"
                   className="group flex cursor-not-allowed items-center justify-between rounded-md px-3 py-2 text-xs font-medium text-slate opacity-60"
                 >
@@ -88,13 +108,13 @@ export function Sidebar() {
                 key={item.name}
                 href={item.href}
                 className={`group flex items-center justify-between rounded-md px-3 py-2 text-xs font-medium transition-colors ${
-                  item.active
+                  isActive
                     ? "bg-primary/10 text-primary font-semibold"
                     : "text-ink hover:bg-muted text-slate hover:text-ink"
                 }`}
               >
                 <div className="flex items-center gap-2.5">
-                  <Icon className={`h-4 w-4 ${item.active ? "text-primary" : "text-slate group-hover:text-ink"}`} />
+                  <Icon className={`h-4 w-4 ${isActive ? "text-primary" : "text-slate group-hover:text-ink"}`} />
                   <span>{item.name}</span>
                 </div>
                 {item.badge && (
@@ -115,11 +135,11 @@ export function Sidebar() {
             <ShieldCheck className="h-3.5 w-3.5 text-status-done" />
             <span className="font-medium text-ink">Serverless RBAC</span>
           </div>
-          <span className="text-[10px] font-mono text-slate">v0.5-p1</span>
+          <span className="text-[10px] font-mono text-slate">v0.5-p9</span>
         </div>
         <div className="mt-1 flex items-center gap-1.5 px-2 text-[10px] text-slate">
           <Layers className="h-3 w-3 text-slate" />
-          <span>Core Platform Skeleton</span>
+          <span>Core Platform + Sprints &amp; Reporting</span>
         </div>
       </div>
     </aside>
