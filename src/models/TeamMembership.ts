@@ -1,7 +1,8 @@
 import mongoose, { Schema, type InferSchemaType, models, model } from "mongoose";
+import { TEAM_ROLES, type TeamRole } from "@/lib/team-roles";
 
-export const TEAM_ROLES = ["viewer", "member", "admin"] as const;
-export type TeamRole = (typeof TEAM_ROLES)[number];
+export { TEAM_ROLES };
+export type { TeamRole };
 
 const TeamMembershipSchema = new Schema(
   {
