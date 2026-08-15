@@ -1,0 +1,69 @@
+import "server-only";
+import { connectDB } from "@/lib/mongodb";
+import { Workflow } from "@/models/Workflow";
+import type { StatusCategory } from "@/lib/status-categories";
+
+export type WorkflowStatus = { key: string; label: string; category: StatusCategory };
+export type WorkflowTransition = { from: string; to: string };
+export type EffectiveWorkflow = {
+  statuses: WorkflowStatus[];
+  transitions: WorkflowTransition[];
+  isDefault: boolean;
+};
+
+const DEFAULT_STATUSES: WorkflowStatus[] = [
+  { key: "todo", label: "To Do", category: "todo" },
+  { key: "in_progress", label: "In Progress", category: "in_progress" },
+  { key: "done", label: "Done", category: "done" },
+];
+
+export function allPairTransitions(statuses: { key: string }[]): WorkflowTransition[] {
+  const transitions: WorkflowTransition[] = [];
+  for (const from of statuses) {
+    for (const to of statuses) {
+      if (from.key !== to.key) transitions.push({ from: from.key, to: to.key });
+    }
+  }
+  return transitions;
+}
+
+const DEFAULT_WORKFLOW: EffectiveWorkflow = {
+  statuses: DEFAULT_STATUSES,
+  transitions: allPairTransitions(DEFAULT_STATUSES),
+  isDefault: true,
+};
+
+/**
+ * A Team is usable before anyone configures a workflow — absence of a stored
+ * Workflow row for (teamId, type) falls back to the default 3-status
+ * template (WF-3) rather than blocking Work Item creation.
+ */
+export async function getEffectiveWorkflow(
+  teamId: string,
+  type: string
+): Promise<EffectiveWorkflow> {
+  await connectDB();
+  const stored = await Workflow.findOne({ teamId, type }).lean<{
+    statuses: WorkflowStatus[];
+    transitions: WorkflowTransition[];
+  }>();
+
+  if (!stored) return DEFAULT_WORKFLOW;
+
+  return { statuses: stored.statuses, transitions: stored.transitions, isDefault: false };
+}
+
+export function isValidStatus(workflow: EffectiveWorkflow, status: string): boolean {
+  return workflow.statuses.some((s) => s.key === status);
+}
+
+export function isValidTransition(
+  workflow: EffectiveWorkflow,
+  from: string,
+  to: string
+): boolean {
+  if (from === to) return true;
+  return workflow.transitions.some((t) => t.from === from && t.to === to);
+}
+
+export { DEFAULT_STATUSES };
