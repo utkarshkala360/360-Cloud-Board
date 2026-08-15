@@ -85,5 +85,33 @@ export async function requireTeamRole(
   return { ok: true, member, role };
 }
 
+/**
+ * Customer records (§7.8) are Org-level, not owned by one Team, so there's no
+ * `teamId` to call `requireTeamRole` with. The Roles & Permissions Matrix
+ * grants "Manage Customer records" to Org Admin and to Team Admin "(own Team,
+ * if applicable)" — read here as: any Member holding Team Admin on *some*
+ * Team, since Support/Sales/CS are the Teams that would plausibly manage
+ * Customers and any of them qualifies. View access (GET) is intentionally
+ * not gated by this — every non-Guest role gets read access per the matrix,
+ * and Guest as a real principal doesn't exist yet (see Phase 3/4 notes).
+ */
+export async function requireAnyTeamAdmin(): Promise<
+  AuthzFailure | { ok: true; member: MemberDoc }
+> {
+  const member = await getCurrentMember();
+  if (!member) {
+    return { ok: false, status: 401, message: "Not authenticated." };
+  }
+  if (member.orgRole === "org_admin") {
+    return { ok: true, member };
+  }
+  await connectDB();
+  const hasAdminSomewhere = await TeamMembership.exists({ memberId: member._id, role: "admin" });
+  if (!hasAdminSomewhere) {
+    return { ok: false, status: 403, message: "Team Admin (on any Team) or Org Admin access required." };
+  }
+  return { ok: true, member };
+}
+
 export { TEAM_ROLES };
 export type { TeamRole };
