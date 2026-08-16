@@ -17,6 +17,7 @@ import { Attachment, type AttachmentDoc } from "@/models/Attachment";
 import { WorkItem } from "@/models/WorkItem";
 import { labelForTeam } from "@/lib/work-item-templates";
 import { getLinksForWorkItem } from "@/lib/work-item-links";
+import { resolveOrigin } from "@/lib/origin-links";
 
 export default async function WorkItemDetailPage({
   params,
@@ -59,9 +60,7 @@ export default async function WorkItemDetailPage({
     );
   }
 
-  const isTicket = item.type === "ticket";
-
-  const [workflow, fieldDefs, teamMembers, mentionCandidates, collaboratorMembers, subtasks, parentDoc, history, customers, initiatives, links, guestGrants, sprints, attachments, existingLabels] =
+  const [workflow, fieldDefs, teamMembers, mentionCandidates, collaboratorMembers, subtasks, parentDoc, history, customers, initiatives, links, guestGrants, sprints, attachments, existingLabels, origin] =
     await Promise.all([
       getEffectiveWorkflow(teamId, item.type),
       getFieldDefs(teamId, item.type),
@@ -77,11 +76,12 @@ export default async function WorkItemDetailPage({
       ChangeHistory.find({ workItemId: itemId, teamId })
         .sort({ createdAt: 1 })
         .lean<ChangeHistoryDoc[]>(),
-      isTicket
-        ? Customer.find({ organizationId: access.member.organizationId }, "name")
-            .sort({ name: 1 })
-            .lean()
-        : Promise.resolve([]),
+      // Loaded regardless of type — a Work Item doesn't need to be a Ticket
+      // to be marked as "originated from" a Customer (XM-1), even though
+      // only a Ticket can *link* to one via customerId.
+      Customer.find({ organizationId: access.member.organizationId }, "name")
+        .sort({ name: 1 })
+        .lean(),
       Initiative.find({ organizationId: access.member.organizationId }, "name").sort({ name: 1 }).lean(),
       isGuest ? Promise.resolve([]) : getLinksForWorkItem(itemId, access.member),
       canManageGuests
@@ -99,6 +99,7 @@ export default async function WorkItemDetailPage({
         .sort({ createdAt: 1 })
         .lean<AttachmentDoc[]>(),
       WorkItem.distinct("labels", { teamId, type: item.type }) as Promise<string[]>,
+      resolveOrigin(item.originatedFromKind, item.originatedFromId, access.member),
     ]);
 
   const referencedIds = new Set<string>();
@@ -178,6 +179,7 @@ export default async function WorkItemDetailPage({
         memberNames={memberNames}
         memberEmails={memberEmails}
         initialLinks={links}
+        initialOrigin={origin}
         initialAttachments={attachments.map((a) => ({
           id: String(a._id),
           filename: a.filename,

@@ -23,6 +23,9 @@ import { Initiative } from "@/models/Initiative";
 import { Sprint } from "@/models/Sprint";
 import { WorkItem } from "@/models/WorkItem";
 import { validateSubtaskParent } from "@/lib/work-item-subtasks";
+import { validateOriginInput } from "@/lib/origin-links";
+import { ORIGIN_KINDS } from "@/lib/origin-types";
+import { computeStageNudgeSuggestion, type StageNudgeSuggestion } from "@/lib/stage-nudge";
 
 // MB-4: a real Team role (viewer+) is checked first; a Guest with a grant
 // on this specific item (or its Initiative) gets the same read access to
@@ -61,6 +64,12 @@ const patchSchema = z.object({
   // field, so a reorder doesn't spam the audit trail with rank-change noise.
   order: z.number().finite().optional(),
   parentId: z.string().nullable().optional(),
+  // XM-1: "originated from" — both null together (clearing) or both set
+  // together (setting/changing). originatedFromKind alone with a null id
+  // (or vice versa) is rejected below, same "validate at the boundary"
+  // pattern as customerId/initiativeId.
+  originatedFromKind: z.enum(ORIGIN_KINDS).nullable().optional(),
+  originatedFromId: z.string().nullable().optional(),
 });
 
 // Team Member and above may edit Work Items (Roles & Permissions Matrix).
@@ -231,6 +240,25 @@ export async function PATCH(
     }
   }
 
+  // XM-1: client always sends the pair together (either both null to clear,
+  // or both set) — the picker UI never sends just one half.
+  if (data.originatedFromKind !== undefined || data.originatedFromId !== undefined) {
+    const kind = data.originatedFromKind ?? null;
+    const id = data.originatedFromId ?? null;
+    if ((kind === null) !== (id === null)) {
+      return NextResponse.json(
+        { error: "Origin type and reference must be set or cleared together." },
+        { status: 400 }
+      );
+    }
+    const validated = await validateOriginInput(kind, id, authz.member, itemId);
+    if (!validated.ok) {
+      return NextResponse.json({ error: validated.error }, { status: 400 });
+    }
+    item.originatedFromKind = validated.kind;
+    item.originatedFromId = validated.id;
+  }
+
   let customFieldDiffs: ReturnType<typeof diffCustomFields> = [];
   if (data.customFields !== undefined) {
     const defs = await getFieldDefs(teamId, item.type);
@@ -260,6 +288,8 @@ export async function PATCH(
       "customerId",
       "initiativeId",
       "sprintId",
+      "originatedFromKind",
+      "originatedFromId",
     ]),
     ...customFieldDiffs,
   ];
@@ -296,6 +326,21 @@ export async function PATCH(
     });
   }
 
+  // XM-3: a status move can be configured (by this Team's Admin, on the
+  // workflow config screen) to suggest advancing a linked Customer's/
+  // Initiative's macro stage — never applied automatically (CJ-3/PL-3).
+  let stageNudge: StageNudgeSuggestion | null = null;
+  if (statusLabels) {
+    const workflow = await getEffectiveWorkflow(teamId, item.type);
+    stageNudge = await computeStageNudgeSuggestion({
+      newStatusKey: item.status,
+      statuses: workflow.statuses,
+      organizationId: String(authz.member.organizationId),
+      customerId: item.customerId ? String(item.customerId) : null,
+      initiativeId: item.initiativeId ? String(item.initiativeId) : null,
+    });
+  }
+
   // Phase 11: the client appends `history` directly instead of re-fetching
   // the whole feed after every field edit (GET .../history) — this is the
   // full set of ChangeHistory rows `recordFieldChanges` just inserted, so
@@ -304,6 +349,7 @@ export async function PATCH(
     workItem: item,
     changedFields: diffs.length,
     history: createdHistory,
+    stageNudge,
   });
 }
 

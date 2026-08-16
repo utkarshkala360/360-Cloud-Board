@@ -3,11 +3,15 @@ import { cache } from "react";
 import { connectDB } from "@/lib/mongodb";
 import { Workflow } from "@/models/Workflow";
 import type { StatusCategory } from "@/lib/status-categories";
+import type { StageNudgeEntity } from "@/lib/stage-nudge-types";
 
 export type WorkflowStatus = {
   key: string;
   label: string;
   category: StatusCategory;
+  // XM-3: optional Team-Admin-configured suggestion — see
+  // src/lib/stage-nudge.ts for how/when it's surfaced.
+  stageNudge?: { entity: StageNudgeEntity; stage: string } | null;
 };
 export type WorkflowTransition = { from: string; to: string };
 export type EffectiveWorkflow = {

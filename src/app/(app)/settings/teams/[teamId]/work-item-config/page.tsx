@@ -11,6 +11,7 @@ import { getEffectiveWorkflow } from "@/lib/workflow";
 import { getFieldDefs } from "@/lib/custom-fields";
 import { connectDB } from "@/lib/mongodb";
 import { Team, type TeamDoc } from "@/models/Team";
+import { Organization } from "@/models/Organization";
 import { labelForTeam, labelForType } from "@/lib/work-item-templates";
 
 export default async function WorkItemConfigPage({
@@ -35,7 +36,7 @@ export default async function WorkItemConfigPage({
               ? "This Team doesn't exist or was removed."
               : "Configuring workflow and fields requires Team Admin (or Org Admin)."
           }
-        />
+        />
     );
   }
 
@@ -44,16 +45,20 @@ export default async function WorkItemConfigPage({
   if (!team) {
     return (
       
-        <ForbiddenState title="Team not found" message="This Team doesn't exist or was removed." />
+        <ForbiddenState title="Team not found" message="This Team doesn't exist or was removed." />
     );
   }
 
   const workItemType = team.primaryWorkItemType;
   const typeLabel = labelForTeam(team);
 
-  const [workflow, fieldDefs] = await Promise.all([
+  const [workflow, fieldDefs, org] = await Promise.all([
     getEffectiveWorkflow(teamId, workItemType),
     getFieldDefs(teamId, workItemType),
+    Organization.findById(authz.member.organizationId).lean<{
+      moduleJourneyEnabled: boolean;
+      moduleLifecycleEnabled: boolean;
+    }>(),
   ]);
 
   return (
@@ -106,6 +111,8 @@ export default async function WorkItemConfigPage({
             type={workItemType}
             initialStatuses={workflow.statuses}
             initialTransitions={workflow.transitions}
+            journeyModuleEnabled={org?.moduleJourneyEnabled ?? false}
+            lifecycleModuleEnabled={org?.moduleLifecycleEnabled ?? false}
           />
         </div>
 
@@ -123,6 +130,6 @@ export default async function WorkItemConfigPage({
             }))}
           />
         </div>
-      </div>
+      </div>
   );
 }

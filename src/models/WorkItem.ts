@@ -1,5 +1,6 @@
 import mongoose, { Schema, type InferSchemaType, models, model } from "mongoose";
 import { PRIORITIES } from "@/lib/status-categories";
+import { ORIGIN_KINDS } from "@/lib/origin-types";
 
 // The generic Work Item engine (IT-1). `type` is a plain string key (e.g.
 // "task", later "ticket") — deliberately not an enum and not a separate
@@ -70,6 +71,16 @@ const WorkItemSchema = new Schema(
     // drag-to-reorder (BD-2/BD-7). Purely a display concern — not part of
     // the audited field set in work-item-history.ts (see PATCH route).
     order: { type: Number, required: true, default: 0 },
+
+    // XM-1: "originated from" — distinct from the general link set
+    // (blocks/relates_to/duplicates, WorkItemLink). Marks that this Work
+    // Item explicitly originated from a Customer or from another Work Item
+    // (e.g. a Ticket/piece of feedback that became this Dev Task). Not a
+    // WorkItemLink row since one side (Customer) isn't a Work Item at all —
+    // resolved/validated in lib/origin-links.ts. Both null together or both
+    // set together (enforced at the API layer, ORG-4).
+    originatedFromKind: { type: String, enum: ORIGIN_KINDS, default: null },
+    originatedFromId: { type: Schema.Types.ObjectId, default: null },
   },
   { timestamps: true }
 );

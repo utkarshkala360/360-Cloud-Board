@@ -5,6 +5,8 @@ import { getEffectiveWorkflow } from "@/lib/workflow";
 import { connectDB } from "@/lib/mongodb";
 import { Workflow } from "@/models/Workflow";
 import { STATUS_CATEGORIES } from "@/lib/status-categories";
+import { STAGE_NUDGE_ENTITIES } from "@/lib/stage-nudge-types";
+import { JOURNEY_STAGE_KEYS, LIFECYCLE_STAGE_KEYS } from "@/lib/module-stages";
 
 export async function GET(
   request: NextRequest,
@@ -21,6 +23,26 @@ export async function GET(
   return NextResponse.json({ workflow, type });
 }
 
+// XM-3: an optional, Team-Admin-configured suggestion — "when this status
+// is set, suggest advancing the linked Customer's/Initiative's macro
+// stage." Validated here the same way statuses/transitions already are;
+// applied (never auto-applied — CJ-3/PL-3) in the Work Item PATCH route.
+const stageNudgeSchema = z
+  .object({
+    entity: z.enum(STAGE_NUDGE_ENTITIES),
+    stage: z.string(),
+  })
+  .nullable()
+  .optional()
+  .refine(
+    (v) =>
+      !v ||
+      (v.entity === "journeyStage"
+        ? (JOURNEY_STAGE_KEYS as readonly string[]).includes(v.stage)
+        : (LIFECYCLE_STAGE_KEYS as readonly string[]).includes(v.stage)),
+    { message: "Not a valid stage for that entity." }
+  );
+
 const statusSchema = z.object({
   key: z
     .string()
@@ -31,6 +53,7 @@ const statusSchema = z.object({
     .regex(/^[a-z0-9_]+$/, "Status key must be lowercase letters, numbers, or underscores."),
   label: z.string().trim().min(1).max(60),
   category: z.enum(STATUS_CATEGORIES),
+  stageNudge: stageNudgeSchema,
 });
 
 const putSchema = z.object({

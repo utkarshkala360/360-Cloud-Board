@@ -8,8 +8,11 @@ import {
   type StatusCategory,
 } from "@/lib/status-categories";
 import { Select, SelectOption } from "@/components/ui/select";
+import { STAGE_NUDGE_ENTITY_LABEL, type StageNudgeEntity } from "@/lib/stage-nudge-types";
+import { JOURNEY_STAGES, LIFECYCLE_STAGES } from "@/lib/module-stages";
 
-type StatusRow = { key: string; label: string; category: StatusCategory };
+type StageNudge = { entity: StageNudgeEntity; stage: string } | null | undefined;
+type StatusRow = { key: string; label: string; category: StatusCategory; stageNudge?: StageNudge };
 type TransitionPair = { from: string; to: string };
 
 const inputClass =
@@ -28,11 +31,18 @@ export function WorkflowEditor({
   type,
   initialStatuses,
   initialTransitions,
+  journeyModuleEnabled = false,
+  lifecycleModuleEnabled = false,
 }: {
   teamId: string;
   type: string;
   initialStatuses: StatusRow[];
   initialTransitions: TransitionPair[];
+  // XM-3: which macro-stage entities this Org has turned on — only those
+  // are offered as a "suggest this stage" target below (CJ-5/PL-5: a
+  // Module that's off stays completely invisible, not just disabled).
+  journeyModuleEnabled?: boolean;
+  lifecycleModuleEnabled?: boolean;
 }) {
   const [statuses, setStatuses] = useState<StatusRow[]>(initialStatuses);
   const [transitions, setTransitions] = useState<Set<string>>(
@@ -80,6 +90,10 @@ export function WorkflowEditor({
       }
       return next;
     });
+  }
+
+  function setStageNudge(key: string, nudge: StageNudge) {
+    setStatuses((prev) => prev.map((s) => (s.key === key ? { ...s, stageNudge: nudge } : s)));
   }
 
   function toggleTransition(from: string, to: string) {
@@ -171,6 +185,71 @@ export function WorkflowEditor({
           </span>
         ))}
       </div>
+
+      {(journeyModuleEnabled || lifecycleModuleEnabled) && (
+        <div>
+          <div className="mb-1 text-xs font-medium text-ink">Macro stage suggestions (XM-3)</div>
+          <p className="mb-2 text-[11px] text-slate">
+            When a Work Item moves to a status below, suggest advancing the linked Customer&apos;s
+            or Initiative&apos;s macro stage — never applied automatically.
+          </p>
+          <div className="space-y-1.5">
+            {statuses.map((s) => {
+              const entity = s.stageNudge?.entity ?? "__none__";
+              const stageOptions =
+                s.stageNudge?.entity === "journeyStage"
+                  ? JOURNEY_STAGES
+                  : s.stageNudge?.entity === "lifecycleStage"
+                    ? LIFECYCLE_STAGES
+                    : [];
+              return (
+                <div key={s.key} className="flex flex-wrap items-center gap-2">
+                  <span className="w-32 shrink-0 truncate text-xs text-ink">{s.label}</span>
+                  <Select
+                    value={entity}
+                    onValueChange={(v) => {
+                      if (v === "__none__") {
+                        setStageNudge(s.key, null);
+                        return;
+                      }
+                      const e = v as StageNudgeEntity;
+                      const defaultStage = (e === "journeyStage" ? JOURNEY_STAGES : LIFECYCLE_STAGES)[0]
+                        .key;
+                      setStageNudge(s.key, { entity: e, stage: defaultStage });
+                    }}
+                    className={`${inputClass} w-44`}
+                  >
+                    <SelectOption value="__none__">No suggestion</SelectOption>
+                    {journeyModuleEnabled && (
+                      <SelectOption value="journeyStage">
+                        {STAGE_NUDGE_ENTITY_LABEL.journeyStage}
+                      </SelectOption>
+                    )}
+                    {lifecycleModuleEnabled && (
+                      <SelectOption value="lifecycleStage">
+                        {STAGE_NUDGE_ENTITY_LABEL.lifecycleStage}
+                      </SelectOption>
+                    )}
+                  </Select>
+                  {s.stageNudge && (
+                    <Select
+                      value={s.stageNudge.stage}
+                      onValueChange={(v) => setStageNudge(s.key, { entity: s.stageNudge!.entity, stage: v })}
+                      className={`${inputClass} w-40`}
+                    >
+                      {stageOptions.map((opt) => (
+                        <SelectOption key={opt.key} value={opt.key}>
+                          {opt.label}
+                        </SelectOption>
+                      ))}
+                    </Select>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       <div>
         <div className="mb-2 text-xs font-medium text-ink">

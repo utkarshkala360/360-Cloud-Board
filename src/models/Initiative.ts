@@ -1,5 +1,6 @@
 import mongoose, { Schema, type InferSchemaType, models, model } from "mongoose";
 import { LIFECYCLE_STAGE_KEYS } from "@/lib/module-stages";
+import { ORIGIN_KINDS } from "@/lib/origin-types";
 
 // ORG-5: an Org-level tag grouping Work Items across Teams around one
 // cross-team effort (e.g. "Q4 Launch"). Creatable by any Team Admin or Org
@@ -16,6 +17,11 @@ const InitiativeSchema = new Schema(
     // as Customer.journeyStage — PL-5 requires the tag stay flat (ORG-5)
     // with no macro stage when the Module is off.
     lifecycleStage: { type: String, enum: LIFECYCLE_STAGE_KEYS, default: null },
+    // XM-1: same "originated from" reference WorkItem gets — marks that
+    // this Initiative explicitly originated from a Customer or a Work Item
+    // (e.g. a Ticket/piece of feedback that became this Initiative).
+    originatedFromKind: { type: String, enum: ORIGIN_KINDS, default: null },
+    originatedFromId: { type: Schema.Types.ObjectId, default: null },
     createdBy: { type: Schema.Types.ObjectId, ref: "Member", required: true },
   },
   { timestamps: true }

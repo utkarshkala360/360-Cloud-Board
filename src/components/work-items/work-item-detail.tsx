@@ -31,6 +31,7 @@ import {
   WorkItemLinksPanel,
   type LinkedItem,
 } from "@/components/work-items/work-item-links-panel";
+import { OriginPanel, type OriginValue } from "@/components/shared/origin-panel";
 import {
   AttachmentsPanel,
   type AttachmentView,
@@ -114,6 +115,7 @@ export function WorkItemDetail({
   memberEmails = {},
   initialHistory,
   initialLinks,
+  initialOrigin = null,
   initialAttachments,
   initialGuestGrants = [],
   initialCollaborators = [],
@@ -147,6 +149,7 @@ export function WorkItemDetail({
   memberEmails?: Record<string, string>;
   initialHistory: HistoryEntry[];
   initialLinks: LinkedItem[];
+  initialOrigin?: OriginValue | null;
   initialAttachments: AttachmentView[];
   initialGuestGrants?: GuestGrantView[];
   initialCollaborators?: CollaboratorView[];
@@ -266,6 +269,26 @@ export function WorkItemDetail({
     // than re-fetching the whole feed.
     if (data.history?.length) {
       setHistory((prev) => [...prev, ...mapHistoryRows(data.history)]);
+    }
+    // XM-3: a Team Admin-configured suggestion, never an automatic change
+    // (CJ-3/PL-3) — a toast with a link to go make the call manually, not a
+    // one-click apply from here.
+    if (data.stageNudge) {
+      const n = data.stageNudge as {
+        entity: "journeyStage" | "lifecycleStage";
+        targetLabel: string;
+        targetHref: string;
+        currentStageLabel: string;
+        suggestedStageLabel: string;
+      };
+      const entityLabel = n.entity === "journeyStage" ? "Journey Stage" : "Lifecycle Stage";
+      toast.info(
+        `${n.targetLabel}'s ${entityLabel} looks ready to move: ${n.currentStageLabel} → ${n.suggestedStageLabel}`,
+        {
+          action: { label: "Open", onClick: () => router.push(n.targetHref) },
+          duration: 8000,
+        }
+      );
     }
     return true;
   }
@@ -482,6 +505,16 @@ export function WorkItemDetail({
             itemId={item.id}
             canEdit={canEdit}
             initialLinks={initialLinks}
+          />
+        )}
+
+        {!isGuest && (
+          <OriginPanel
+            patchEndpoint={`/api/teams/${teamId}/work-items/${item.id}`}
+            canEdit={canEdit}
+            initialOrigin={initialOrigin}
+            customers={customers}
+            excludeWorkItemId={item.id}
           />
         )}
 

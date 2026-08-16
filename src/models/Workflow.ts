@@ -1,11 +1,29 @@
 import mongoose, { Schema, type InferSchemaType, models, model } from "mongoose";
 import { STATUS_CATEGORIES } from "@/lib/status-categories";
+import { STAGE_NUDGE_ENTITIES } from "@/lib/stage-nudge-types";
+
+// XM-3: "where a Team wants its own local workflow status to signal a
+// macro stage change... that mapping is configured by the Team Admin, the
+// same way status/priority normalization already works (ORG-7) — never
+// hardcoded into the platform." A stageNudge is a per-status, Team-Admin-
+// configured SUGGESTION only — it never writes Customer.journeyStage or
+// Initiative.lifecycleStage itself (CJ-3/PL-3's "no automation" rule is
+// absolute); see src/lib/stage-nudge.ts for where the suggestion actually
+// surfaces.
+const StageNudgeSchema = new Schema(
+  {
+    entity: { type: String, enum: STAGE_NUDGE_ENTITIES, required: true },
+    stage: { type: String, required: true },
+  },
+  { _id: false }
+);
 
 const StatusSchema = new Schema(
   {
     key: { type: String, required: true, trim: true },
     label: { type: String, required: true, trim: true },
     category: { type: String, enum: STATUS_CATEGORIES, required: true },
+    stageNudge: { type: StageNudgeSchema, default: null },
   },
   { _id: false }
 );

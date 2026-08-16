@@ -13,9 +13,13 @@ import { GuestGrant, type GuestGrantDoc } from "@/models/GuestGrant";
 import { Organization } from "@/models/Organization";
 import { ChangeHistory, type ChangeHistoryDoc } from "@/models/ChangeHistory";
 import { Member } from "@/models/Member";
+import { Customer } from "@/models/Customer";
 import { getEffectiveWorkflow } from "@/lib/workflow";
 import { resolveStatusMeta } from "@/components/work-items/status-pill";
 import { labelForTeam } from "@/lib/work-item-templates";
+import { resolveOrigin } from "@/lib/origin-links";
+import { lifecycleStageLabel } from "@/lib/module-stages";
+import { sortTimeline, type TimelineEntry } from "@/lib/timeline";
 
 export default async function InitiativeDetailPage({
   params,
@@ -31,23 +35,24 @@ export default async function InitiativeDetailPage({
   if (!mongoose.isValidObjectId(initiativeId)) {
     return (
       
-        <ForbiddenState title="Initiative not found" message="This Initiative doesn't exist or was removed." />
+        <ForbiddenState title="Initiative not found" message="This Initiative doesn't exist or was removed." />
     );
   }
 
   await connectDB();
-  const [initiative, hasTeamAdmin, org] = await Promise.all([
+  const [initiative, hasTeamAdmin, org, customers] = await Promise.all([
     Initiative.findOne({ _id: initiativeId, organizationId: member.organizationId }).lean<InitiativeDoc>(),
     member.orgRole === "org_admin"
       ? Promise.resolve(true)
       : TeamMembership.exists({ memberId: member._id, role: "admin" }),
     Organization.findById(member.organizationId).lean<{ moduleLifecycleEnabled: boolean }>(),
+    Customer.find({ organizationId: member.organizationId }, "name").sort({ name: 1 }).lean(),
   ]);
 
   if (!initiative) {
     return (
       
-        <ForbiddenState title="Initiative not found" message="This Initiative doesn't exist or was removed." />
+        <ForbiddenState title="Initiative not found" message="This Initiative doesn't exist or was removed." />
     );
   }
 
@@ -137,8 +142,104 @@ export default async function InitiativeDetailPage({
     }));
   }
 
+  const origin = await resolveOrigin(
+    initiative.originatedFromKind,
+    initiative.originatedFromId,
+    member
+  );
+
+  // XM-2: Timeline — a chronological feed merging stage changes with
+  // activity (creation, status changes, comments) from every Work Item
+  // visible on this Initiative. "No new data store; a filtered read of
+  // what's already being logged" — every row here already exists in
+  // ChangeHistory or on `items` (both already fetched above for the
+  // Linked Work Items panel and stageHistory).
+  const activityRows = items.length
+    ? await ChangeHistory.find({
+        workItemId: { $in: items.map((i) => i._id) },
+        $or: [{ kind: "comment" }, { field: "status" }],
+      })
+        .sort({ createdAt: 1 })
+        .lean<ChangeHistoryDoc[]>()
+    : [];
+  const timelineMemberIds = [
+    ...new Set([
+      ...activityRows.map((r) => String(r.memberId)),
+      ...items.map((i) => String(i.reporter)),
+    ]),
+  ];
+  const timelineMembers = timelineMemberIds.length
+    ? await Member.find({ _id: { $in: timelineMemberIds } }, "name").lean()
+    : [];
+  const timelineNameById = new Map(timelineMembers.map((m) => [String(m._id), m.name as string]));
+  const itemById = new Map(items.map((i) => [String(i._id), i]));
+
+  const timelineEntries: TimelineEntry[] = [];
+  if (lifecycleModuleEnabled) {
+    for (const h of stageHistory) {
+      timelineEntries.push({
+        id: `stage-${h.id}`,
+        createdAt: h.createdAt,
+        kind: "stage_change",
+        memberName: h.memberName,
+        oldLabel: lifecycleStageLabel(h.oldValue),
+        newLabel: lifecycleStageLabel(h.newValue),
+      });
+    }
+  }
+  for (const item of items) {
+    timelineEntries.push({
+      id: `created-${item._id}`,
+      createdAt: item.createdAt.toISOString(),
+      kind: "item_created",
+      memberName: timelineNameById.get(String(item.reporter)) ?? "Someone",
+      itemId: String(item._id),
+      itemKey: item.key,
+      itemTitle: item.title,
+      teamId: String(item.teamId),
+    });
+  }
+  for (const row of activityRows) {
+    const item = itemById.get(String(row.workItemId));
+    if (!item) continue;
+    const workflow = workflowByCombo.get(`${item.teamId}|${item.type}`);
+    if (row.kind === "comment") {
+      timelineEntries.push({
+        id: String(row._id),
+        createdAt: row.createdAt.toISOString(),
+        kind: "item_comment",
+        memberName: timelineNameById.get(String(row.memberId)) ?? "Someone",
+        itemId: String(item._id),
+        itemKey: item.key,
+        itemTitle: item.title,
+        teamId: String(item.teamId),
+        commentPreview: (row.commentText ?? "").slice(0, 80),
+      });
+    } else if (row.kind === "field_change" && row.field === "status") {
+      const oldLabel = workflow
+        ? resolveStatusMeta(workflow.statuses, String(row.oldValue)).label
+        : String(row.oldValue);
+      const newLabel = workflow
+        ? resolveStatusMeta(workflow.statuses, String(row.newValue)).label
+        : String(row.newValue);
+      timelineEntries.push({
+        id: String(row._id),
+        createdAt: row.createdAt.toISOString(),
+        kind: "item_status_change",
+        memberName: timelineNameById.get(String(row.memberId)) ?? "Someone",
+        itemId: String(item._id),
+        itemKey: item.key,
+        itemTitle: item.title,
+        teamId: String(item.teamId),
+        oldLabel,
+        newLabel,
+      });
+    }
+  }
+  const timeline = sortTimeline(timelineEntries);
+
   return (
-    
+
       <InitiativeDetail
         initiativeId={String(initiative._id)}
         initialName={initiative.name}
@@ -153,6 +254,9 @@ export default async function InitiativeDetailPage({
         isOrgAdmin={member.orgRole === "org_admin"}
         initialLifecycleStage={initiative.lifecycleStage ?? null}
         stageHistory={stageHistory}
-      />
+        initialOrigin={origin}
+        customers={customers.map((c) => ({ id: String(c._id), name: c.name as string }))}
+        timelineEntries={timeline}
+      />
   );
 }

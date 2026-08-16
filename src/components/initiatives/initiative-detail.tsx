@@ -7,11 +7,14 @@ import { Pencil, Check, X, Layers } from "lucide-react";
 import { StatusPill } from "@/components/work-items/status-pill";
 import { PriorityBadge } from "@/components/work-items/priority-badge";
 import { GuestAccessPanel, type GuestGrantView } from "@/components/access/guest-access-panel";
+import { OriginPanel, type OriginValue } from "@/components/shared/origin-panel";
+import { TimelineFeed } from "@/components/shared/timeline-feed";
 import { MemberHoverCard } from "@/components/ui/member-hover-card";
 import { Select, SelectOption } from "@/components/ui/select";
 import { LIFECYCLE_STAGES, lifecycleStageLabel } from "@/lib/module-stages";
 import { fullDateTimeTitle } from "@/lib/format-date";
 import type { StatusCategory, Priority } from "@/lib/status-categories";
+import type { TimelineEntry } from "@/lib/timeline";
 
 export type StageHistoryEntry = {
   id: string;
@@ -44,6 +47,9 @@ export function InitiativeDetail({
   isOrgAdmin = false,
   initialLifecycleStage = null,
   stageHistory = [],
+  initialOrigin = null,
+  customers = [],
+  timelineEntries = [],
 }: {
   initiativeId: string;
   initialName: string;
@@ -56,6 +62,9 @@ export function InitiativeDetail({
   isOrgAdmin?: boolean;
   initialLifecycleStage?: string | null;
   stageHistory?: StageHistoryEntry[];
+  initialOrigin?: OriginValue | null;
+  customers?: { id: string; name: string }[];
+  timelineEntries?: TimelineEntry[];
 }) {
   const router = useRouter();
   const [name, setName] = useState(initialName);
@@ -229,6 +238,13 @@ export function InitiativeDetail({
             </div>
           )}
         </div>
+
+        <div className="rounded-lg border border-border bg-panel p-5 shadow-xs">
+          <div className="mb-4 text-[11px] font-semibold uppercase tracking-wider text-slate">
+            Timeline
+          </div>
+          <TimelineFeed entries={timelineEntries} />
+        </div>
       </div>
 
       <div className="space-y-4">
@@ -329,6 +345,13 @@ export function InitiativeDetail({
             </p>
           )}
         </div>
+
+        <OriginPanel
+          patchEndpoint={`/api/initiatives/${initiativeId}`}
+          canEdit={canManage}
+          initialOrigin={initialOrigin}
+          customers={customers}
+        />
 
         {canManage && (
           <GuestAccessPanel

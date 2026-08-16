@@ -9,8 +9,10 @@ import { PriorityBadge } from "@/components/work-items/priority-badge";
 import { JOURNEY_STAGES, journeyStageLabel } from "@/lib/module-stages";
 import { MemberHoverCard } from "@/components/ui/member-hover-card";
 import { Select, SelectOption } from "@/components/ui/select";
+import { TimelineFeed } from "@/components/shared/timeline-feed";
 import { fullDateTimeTitle } from "@/lib/format-date";
 import type { StatusCategory, Priority } from "@/lib/status-categories";
+import type { TimelineEntry } from "@/lib/timeline";
 
 type Contact = { name: string; email?: string; phone?: string };
 
@@ -41,20 +43,24 @@ export function CustomerDetail({
   initialContacts,
   canManage,
   linkedTickets,
+  hiddenCount = 0,
   journeyModuleEnabled = false,
   isOrgAdmin = false,
   initialJourneyStage = null,
   stageHistory = [],
+  timelineEntries = [],
 }: {
   customerId: string;
   initialName: string;
   initialContacts: Contact[];
   canManage: boolean;
   linkedTickets: LinkedTicket[];
+  hiddenCount?: number;
   journeyModuleEnabled?: boolean;
   isOrgAdmin?: boolean;
   initialJourneyStage?: string | null;
   stageHistory?: StageHistoryEntry[];
+  timelineEntries?: TimelineEntry[];
 }) {
   const router = useRouter();
   const [name, setName] = useState(initialName);
@@ -181,6 +187,12 @@ export function CustomerDetail({
               {linkedTickets.length}
             </span>
           </div>
+          {hiddenCount > 0 && (
+            <p className="mb-3 text-[11px] text-slate">
+              {hiddenCount} more {hiddenCount === 1 ? "Ticket is" : "Tickets are"} linked here on
+              Teams you don&apos;t have access to.
+            </p>
+          )}
           {linkedTickets.length === 0 ? (
             <div className="py-8 text-center">
               <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-muted text-slate mb-3">
@@ -209,6 +221,13 @@ export function CustomerDetail({
               ))}
             </ul>
           )}
+        </div>
+
+        <div className="rounded-lg border border-border bg-panel p-5 shadow-xs">
+          <div className="mb-4 text-[11px] font-semibold uppercase tracking-wider text-slate">
+            Timeline
+          </div>
+          <TimelineFeed entries={timelineEntries} />
         </div>
       </div>
 

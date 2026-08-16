@@ -24,7 +24,7 @@ export function AppShell({
   children: React.ReactNode;
 }) {
   return (
-    <div className="bg-surface text-ink flex min-h-screen flex-col">
+    <div className="bg-surface text-ink flex h-screen flex-col">
       <TopNav
         session={session}
         initialNotifications={notifications}

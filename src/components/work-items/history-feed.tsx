@@ -123,6 +123,8 @@ function fieldLabel(field: string | undefined, fields: FieldDefLite[]): string {
     collaborators: "Collaborators",
     labels: "Labels",
     dueDate: "Due date",
+    originatedFromKind: "Origin type",
+    originatedFromId: "Origin reference",
   };
   return labels[field] ?? field;
 }

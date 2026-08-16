@@ -1,7 +1,9 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { Columns3, ListOrdered } from "lucide-react";
+import { toast } from "sonner";
 import { KanbanBoard, type BoardColumnDef } from "@/components/work-items/kanban-board";
 import { BacklogList } from "@/components/work-items/backlog-list";
 import type { BoardItem } from "@/components/work-items/board-card";
@@ -33,6 +35,7 @@ export function BoardView({
   // identical for every template (ORG-4).
   itemLabel?: string;
 }) {
+  const router = useRouter();
   const [items, setItems] = useState(initialItems);
   const [tab, setTab] = useState<"board" | "backlog">("board");
   const [error, setError] = useState<string | null>(null);
@@ -48,6 +51,28 @@ export function BoardView({
       setItems(previous);
       const body = await res.json().catch(() => ({}));
       setError(body.error ?? "Couldn't save that move — it's been reverted.");
+      return;
+    }
+    // XM-3: same Team-Admin-configured, never-automatic stage suggestion
+    // the detail page's status field surfaces — a drag move is just
+    // another way a status changes.
+    const data = await res.json().catch(() => null);
+    if (data?.stageNudge) {
+      const n = data.stageNudge as {
+        entity: "journeyStage" | "lifecycleStage";
+        targetLabel: string;
+        targetHref: string;
+        currentStageLabel: string;
+        suggestedStageLabel: string;
+      };
+      const entityLabel = n.entity === "journeyStage" ? "Journey Stage" : "Lifecycle Stage";
+      toast.info(
+        `${n.targetLabel}'s ${entityLabel} looks ready to move: ${n.currentStageLabel} → ${n.suggestedStageLabel}`,
+        {
+          action: { label: "Open", onClick: () => router.push(n.targetHref) },
+          duration: 8000,
+        }
+      );
     }
   }
 
