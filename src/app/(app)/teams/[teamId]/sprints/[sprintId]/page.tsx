@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import mongoose from "mongoose";
-import { ArrowLeft, LineChart as LineChartIcon } from "lucide-react";
+import { ArrowLeft, LineChart as LineChartIcon, Download } from "lucide-react";
 import { ForbiddenState } from "@/components/layout/forbidden-state";
 import { SprintHeader } from "@/components/sprints/sprint-header";
 import { SprintItemMover, type MoverItem } from "@/components/sprints/sprint-item-mover";
@@ -144,9 +144,20 @@ export default async function SprintDetailPage({
 
           <div className="space-y-4">
             <div className="rounded-lg border border-border bg-panel p-4 shadow-xs">
-              <div className="mb-3 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate">
-                <LineChartIcon className="h-3.5 w-3.5" />
-                Burndown
+              <div className="mb-3 flex items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate">
+                  <LineChartIcon className="h-3.5 w-3.5" />
+                  Burndown
+                </div>
+                {sprint.status !== "planned" && (
+                  <a
+                    href={`/api/teams/${teamId}/sprints/${sprintId}/export`}
+                    className="flex items-center gap-1 text-[11px] font-medium text-slate hover:text-primary"
+                    title="Export burndown as CSV"
+                  >
+                    <Download className="h-3 w-3" /> CSV
+                  </a>
+                )}
               </div>
               {sprint.status === "planned" ? (
                 <p className="text-xs text-slate">Burndown appears once this Sprint starts.</p>

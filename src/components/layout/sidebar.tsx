@@ -12,7 +12,8 @@ import {
   Settings,
   Users2,
   KeyRound,
-  Blocks
+  Blocks,
+  ScrollText
 } from "lucide-react";
 import type { OrgRole } from "@/models/Member";
 import { Logo, LogoMark } from "./logo";
@@ -42,6 +43,7 @@ function buildNavItems(orgRole: OrgRole | null): NavItem[] {
   if (orgRole === "org_admin") {
     items.push({ name: "Settings & RBAC", href: "/settings/teams", icon: Settings });
     items.push({ name: "Modules", href: "/settings/modules", icon: Blocks });
+    items.push({ name: "Audit Log", href: "/settings/audit-log", icon: ScrollText });
   }
 
   return items;

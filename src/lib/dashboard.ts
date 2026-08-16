@@ -2,6 +2,7 @@ import "server-only";
 import { connectDB } from "@/lib/mongodb";
 import { WorkItem } from "@/models/WorkItem";
 import { Team, type TeamDoc } from "@/models/Team";
+import { Member } from "@/models/Member";
 import { getEffectiveWorkflow } from "@/lib/workflow";
 import { PRIORITIES, type Priority } from "@/lib/status-categories";
 
@@ -14,6 +15,14 @@ export type TeamStats = {
   overdue: number;
 };
 
+export type AssigneeStats = {
+  assigneeId: string | null;
+  assigneeName: string;
+  total: number;
+  open: number;
+  closed: number;
+};
+
 export type DashboardData = {
   total: number;
   open: number;
@@ -21,6 +30,7 @@ export type DashboardData = {
   overdue: number;
   byPriority: Record<Priority, number>;
   perTeam: TeamStats[];
+  byAssignee: AssigneeStats[];
 };
 
 function emptyByPriority(): Record<Priority, number> {
@@ -58,8 +68,15 @@ export async function computeDashboard(params: {
   if (params.initiativeId) query.initiativeId = params.initiativeId;
 
   const items = params.teamIds.length
-    ? await WorkItem.find(query, "teamId type status priority dueDate").lean<
-        { teamId: unknown; type: string; status: string; priority: Priority; dueDate: Date | null }[]
+    ? await WorkItem.find(query, "teamId type status priority dueDate assignee").lean<
+        {
+          teamId: unknown;
+          type: string;
+          status: string;
+          priority: Priority;
+          dueDate: Date | null;
+          assignee: unknown;
+        }[]
       >()
     : [];
 
@@ -89,7 +106,14 @@ export async function computeDashboard(params: {
     });
   }
 
+  const assigneeIds = [...new Set(items.map((i) => i.assignee).filter(Boolean).map(String))];
+  const assigneeMembers = assigneeIds.length
+    ? await Member.find({ _id: { $in: assigneeIds } }, "name").lean<{ _id: unknown; name: string }[]>()
+    : [];
+  const assigneeNameById = new Map(assigneeMembers.map((m) => [String(m._id), m.name]));
+
   const byPriority = emptyByPriority();
+  const statsByAssignee = new Map<string, AssigneeStats>();
   let total = 0;
   let open = 0;
   let closed = 0;
@@ -116,7 +140,32 @@ export async function computeDashboard(params: {
       else teamStats.open += 1;
       if (isOverdue) teamStats.overdue += 1;
     }
+
+    // RP-4: items-by-assignee — "unassigned" is its own bucket (key ""),
+    // sorted to the end regardless of count, same treatment the Saved Views
+    // UNASSIGNED sentinel gives it elsewhere (work-item-views.ts).
+    const assigneeKey = item.assignee ? String(item.assignee) : "";
+    let assigneeStats = statsByAssignee.get(assigneeKey);
+    if (!assigneeStats) {
+      assigneeStats = {
+        assigneeId: assigneeKey || null,
+        assigneeName: assigneeKey ? (assigneeNameById.get(assigneeKey) ?? "Unknown Member") : "Unassigned",
+        total: 0,
+        open: 0,
+        closed: 0,
+      };
+      statsByAssignee.set(assigneeKey, assigneeStats);
+    }
+    assigneeStats.total += 1;
+    if (isDone) assigneeStats.closed += 1;
+    else assigneeStats.open += 1;
   }
+
+  const byAssignee = [...statsByAssignee.values()].sort((a, b) => {
+    if (a.assigneeId === null) return 1;
+    if (b.assigneeId === null) return -1;
+    return b.total - a.total || a.assigneeName.localeCompare(b.assigneeName);
+  });
 
   return {
     total,
@@ -125,6 +174,7 @@ export async function computeDashboard(params: {
     overdue,
     byPriority,
     perTeam: [...statsByTeam.values()].sort((a, b) => a.teamName.localeCompare(b.teamName)),
+    byAssignee,
   };
 }
 

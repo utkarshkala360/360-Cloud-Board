@@ -1,12 +1,15 @@
 import { redirect } from "next/navigation";
-import { CheckCircle2, Clock, AlertTriangle, Layers } from "lucide-react";
+import { CheckCircle2, Clock, AlertTriangle, Layers, Download } from "lucide-react";
 import { StatTile } from "@/components/dashboard/stat-tile";
 import { PriorityBreakdown } from "@/components/dashboard/priority-breakdown";
 import { TeamBreakdownTable } from "@/components/dashboard/team-breakdown-table";
+import { AssigneeBreakdownTable } from "@/components/dashboard/assignee-breakdown-table";
+import { CycleTimeTable } from "@/components/dashboard/cycle-time-table";
 import { DashboardFilters } from "@/components/dashboard/dashboard-filters";
 import { getCurrentMember } from "@/lib/get-current-member";
 import { listMemberTeamsWithRoles } from "@/lib/teams";
 import { computeDashboard } from "@/lib/dashboard";
+import { computeCycleTime } from "@/lib/cycle-time";
 import { connectDB } from "@/lib/mongodb";
 import { Initiative } from "@/models/Initiative";
 
@@ -71,11 +74,20 @@ export default async function DashboardPage({
     );
   }
 
-  const data = await computeDashboard({
-    organizationId: member.organizationId,
-    teamIds,
-    initiativeId: selectedInitiativeParam === "all" ? null : selectedInitiativeParam,
-  });
+  const initiativeIdParam = selectedInitiativeParam === "all" ? null : selectedInitiativeParam;
+
+  const [data, cycleTime] = await Promise.all([
+    computeDashboard({
+      organizationId: member.organizationId,
+      teamIds,
+      initiativeId: initiativeIdParam,
+    }),
+    computeCycleTime({ teamIds, initiativeId: initiativeIdParam }),
+  ]);
+
+  const exportParams = new URLSearchParams();
+  exportParams.set("team", selectedTeamParam);
+  exportParams.set("initiative", selectedInitiativeParam);
 
   return (
           <div className="space-y-6">
@@ -89,13 +101,24 @@ export default async function DashboardPage({
               Team&apos;s own statuses (ORG-7), so the numbers are actually comparable.
             </p>
           </div>
-          <DashboardFilters
-            teams={accessibleTeams}
-            initiatives={initiatives.map((i) => ({ id: String(i._id), name: i.name as string }))}
-            currentTeam={selectedTeamParam}
-            currentInitiative={selectedInitiativeParam}
-            showAllOption={accessibleTeams.length > 1}
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            <DashboardFilters
+              teams={accessibleTeams}
+              initiatives={initiatives.map((i) => ({ id: String(i._id), name: i.name as string }))}
+              currentTeam={selectedTeamParam}
+              currentInitiative={selectedInitiativeParam}
+              showAllOption={accessibleTeams.length > 1}
+            />
+            {data.total > 0 && (
+              <a
+                href={`/api/dashboard/export?${exportParams.toString()}`}
+                className="flex h-9 items-center gap-1.5 rounded-md border border-border bg-surface px-3 text-xs font-medium text-ink shadow-2xs transition-colors hover:bg-muted"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Export CSV
+              </a>
+            )}
+          </div>
         </div>
 
         {data.total === 0 ? (
@@ -130,6 +153,20 @@ export default async function DashboardPage({
                   By Team
                 </div>
                 <TeamBreakdownTable perTeam={data.perTeam} />
+              </div>
+
+              <div className="rounded-lg border border-border bg-panel p-5 shadow-xs">
+                <div className="mb-4 text-[11px] font-semibold uppercase tracking-wider text-slate">
+                  By Assignee
+                </div>
+                <AssigneeBreakdownTable byAssignee={data.byAssignee} />
+              </div>
+
+              <div className="rounded-lg border border-border bg-panel p-5 shadow-xs">
+                <div className="mb-4 text-[11px] font-semibold uppercase tracking-wider text-slate">
+                  Cycle &amp; lead time
+                </div>
+                <CycleTimeTable stats={cycleTime} />
               </div>
             </div>
           </>

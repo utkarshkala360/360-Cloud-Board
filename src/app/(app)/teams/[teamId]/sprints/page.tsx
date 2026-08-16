@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, ArrowUpRight, CalendarRange, TrendingUp } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, CalendarRange, TrendingUp, Download } from "lucide-react";
 import { ForbiddenState } from "@/components/layout/forbidden-state";
 import { SprintCreateForm } from "@/components/sprints/sprint-create-form";
 import { requireTeamRole } from "@/lib/authz";
@@ -180,9 +180,20 @@ export default async function SprintsPage({ params }: { params: Promise<{ teamId
         )}
 
         <div className="rounded-lg border border-border bg-panel p-5 shadow-xs">
-          <div className="mb-4 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate">
-            <TrendingUp className="h-3.5 w-3.5" />
-            Velocity — last {velocity.length || "N"} Sprints
+          <div className="mb-4 flex items-center justify-between gap-1.5">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate">
+              <TrendingUp className="h-3.5 w-3.5" />
+              Velocity — last {velocity.length || "N"} Sprints
+            </div>
+            {velocity.length > 0 && (
+              <a
+                href={`/api/teams/${teamId}/sprints/velocity-export`}
+                className="flex items-center gap-1 text-[11px] font-medium text-slate hover:text-primary"
+                title="Export velocity as CSV"
+              >
+                <Download className="h-3 w-3" /> CSV
+              </a>
+            )}
           </div>
           <VelocityChart points={velocity} />
         </div>
