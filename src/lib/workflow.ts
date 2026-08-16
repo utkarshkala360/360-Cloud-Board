@@ -12,8 +12,17 @@ export type WorkflowStatus = {
   // XM-3: optional Team-Admin-configured suggestion — see
   // src/lib/stage-nudge.ts for how/when it's surfaced.
   stageNudge?: { entity: StageNudgeEntity; stage: string } | null;
+  // BD-5: optional soft WIP limit for this status's board column — see
+  // kanban-board.tsx for where it's read.
+  wipLimit?: number | null;
 };
-export type WorkflowTransition = { from: string; to: string };
+export type WorkflowTransition = {
+  from: string;
+  to: string;
+  // WF-4: field keys (src/lib/transition-requirements.ts's REQUIRABLE_FIELDS)
+  // that must already be filled in before this transition is allowed.
+  requiredFields?: string[];
+};
 export type EffectiveWorkflow = {
   statuses: WorkflowStatus[];
   transitions: WorkflowTransition[];

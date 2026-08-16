@@ -24,6 +24,11 @@ const StatusSchema = new Schema(
     label: { type: String, required: true, trim: true },
     category: { type: String, enum: STATUS_CATEGORIES, required: true },
     stageNudge: { type: StageNudgeSchema, default: null },
+    // BD-5: optional per-column WIP limit, Team-Admin-configured on this
+    // same workflow config screen. Soft enforcement only — the spec calls
+    // for "optional enforcement," so the board (kanban-board.tsx) shows a
+    // visual warning past this count rather than blocking the drop.
+    wipLimit: { type: Number, default: null, min: 1 },
   },
   { _id: false }
 );
@@ -32,6 +37,11 @@ const TransitionSchema = new Schema(
   {
     from: { type: String, required: true },
     to: { type: String, required: true },
+    // WF-4: "requires these fields filled" — a Team-Admin-configured rule
+    // per transition, enforced in the same PATCH route isValidTransition
+    // already runs in (see src/lib/transition-requirements.ts for the
+    // allowed field set and the missing-fields check).
+    requiredFields: { type: [String], default: [] },
   },
   { _id: false }
 );

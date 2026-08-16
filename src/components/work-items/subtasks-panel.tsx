@@ -34,6 +34,7 @@ export function SubtasksPanel({
   statuses,
   canEdit,
   initialSubtasks,
+  isEpic = false,
 }: {
   teamId: string;
   itemId: string;
@@ -45,6 +46,10 @@ export function SubtasksPanel({
   statuses: StatusOption[];
   canEdit: boolean;
   initialSubtasks: SubtaskItem[];
+  // IT-8: an Epic is a plain Work Item with isEpic=true — its "sub-tasks"
+  // here ARE its Epic children, no second parent/child mechanism. Only
+  // changes the header from a count badge to a real progress bar.
+  isEpic?: boolean;
 }) {
   const [subtasks, setSubtasks] = useState(initialSubtasks);
   const [mode, setMode] = useState<"none" | "new" | "link">("none");
@@ -152,9 +157,9 @@ export function SubtasksPanel({
       <div className="mb-3 flex items-center justify-between">
         <div className="flex items-center gap-2">
           <div className="text-[11px] font-semibold uppercase tracking-wider text-slate">
-            Sub-tasks
+            {isEpic ? "Epic progress" : "Sub-tasks"}
           </div>
-          {subtasks.length > 0 && (
+          {subtasks.length > 0 && !isEpic && (
             <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-slate">
               {doneCount}/{subtasks.length} done
             </span>
@@ -180,6 +185,20 @@ export function SubtasksPanel({
           </div>
         )}
       </div>
+
+      {isEpic && subtasks.length > 0 && (
+        <div className="mb-3 flex items-center gap-2">
+          <div className="h-2 flex-1 overflow-hidden rounded-full bg-muted">
+            <div
+              className="h-full rounded-full bg-primary"
+              style={{ width: `${Math.round((doneCount / subtasks.length) * 100)}%` }}
+            />
+          </div>
+          <span className="shrink-0 text-[11px] font-medium text-slate">
+            {doneCount}/{subtasks.length} done
+          </span>
+        </div>
+      )}
 
       {subtasks.length === 0 && mode === "none" ? (
         <div className="py-4 text-center">

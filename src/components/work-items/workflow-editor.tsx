@@ -10,10 +10,17 @@ import {
 import { Select, SelectOption } from "@/components/ui/select";
 import { STAGE_NUDGE_ENTITY_LABEL, type StageNudgeEntity } from "@/lib/stage-nudge-types";
 import { JOURNEY_STAGES, LIFECYCLE_STAGES } from "@/lib/module-stages";
+import { REQUIRABLE_FIELDS, REQUIRABLE_FIELD_LABEL } from "@/lib/transition-requirements";
 
 type StageNudge = { entity: StageNudgeEntity; stage: string } | null | undefined;
-type StatusRow = { key: string; label: string; category: StatusCategory; stageNudge?: StageNudge };
-type TransitionPair = { from: string; to: string };
+type StatusRow = {
+  key: string;
+  label: string;
+  category: StatusCategory;
+  stageNudge?: StageNudge;
+  wipLimit?: number | null;
+};
+type TransitionPair = { from: string; to: string; requiredFields?: string[] };
 
 const inputClass =
   "h-8 rounded-md border border-border bg-surface px-2 text-xs text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary";
@@ -47,6 +54,13 @@ export function WorkflowEditor({
   const [statuses, setStatuses] = useState<StatusRow[]>(initialStatuses);
   const [transitions, setTransitions] = useState<Set<string>>(
     new Set(initialTransitions.map((t) => `${t.from}|${t.to}`))
+  );
+  // WF-4: keyed by the same "from|to" pair the transitions Set uses — kept
+  // separate rather than folded into TransitionPair objects so toggling a
+  // transition on/off in the matrix doesn't need to hunt for/rebuild an
+  // object; a pair's required fields just ride along if it gets re-enabled.
+  const [requiredFieldsMap, setRequiredFieldsMap] = useState<Map<string, string[]>>(
+    new Map(initialTransitions.map((t) => [`${t.from}|${t.to}`, t.requiredFields ?? []]))
   );
   const [newLabel, setNewLabel] = useState("");
   const [newCategory, setNewCategory] = useState<StatusCategory>("todo");
@@ -96,12 +110,28 @@ export function WorkflowEditor({
     setStatuses((prev) => prev.map((s) => (s.key === key ? { ...s, stageNudge: nudge } : s)));
   }
 
+  function setWipLimit(key: string, value: number | null) {
+    setStatuses((prev) => prev.map((s) => (s.key === key ? { ...s, wipLimit: value } : s)));
+  }
+
   function toggleTransition(from: string, to: string) {
     setTransitions((prev) => {
       const next = new Set(prev);
       const pair = `${from}|${to}`;
       if (next.has(pair)) next.delete(pair);
       else next.add(pair);
+      return next;
+    });
+  }
+
+  function toggleRequiredField(pair: string, field: string) {
+    setRequiredFieldsMap((prev) => {
+      const next = new Map(prev);
+      const current = next.get(pair) ?? [];
+      next.set(
+        pair,
+        current.includes(field) ? current.filter((f) => f !== field) : [...current, field]
+      );
       return next;
     });
   }
@@ -117,7 +147,7 @@ export function WorkflowEditor({
         statuses,
         transitions: [...transitions].map((pair) => {
           const [from, to] = pair.split("|");
-          return { from, to };
+          return { from, to, requiredFields: requiredFieldsMap.get(pair) ?? [] };
         }),
       }),
     });
@@ -184,6 +214,32 @@ export function WorkflowEditor({
             </button>
           </span>
         ))}
+      </div>
+
+      <div>
+        <div className="mb-1 text-xs font-medium text-ink">WIP limits (BD-5)</div>
+        <p className="mb-2 text-[11px] text-slate">
+          Optional per-column cap on the board — past this count the column shows a soft warning,
+          it never blocks a drop.
+        </p>
+        <div className="flex flex-wrap gap-3">
+          {statuses.map((s) => (
+            <label key={s.key} className="flex items-center gap-1.5 text-xs text-ink">
+              <span className="w-28 shrink-0 truncate">{s.label}</span>
+              <input
+                type="number"
+                min={1}
+                max={999}
+                value={s.wipLimit ?? ""}
+                onChange={(e) =>
+                  setWipLimit(s.key, e.target.value === "" ? null : Math.max(1, Number(e.target.value)))
+                }
+                placeholder="No limit"
+                className={`${inputClass} w-24`}
+              />
+            </label>
+          ))}
+        </div>
       </div>
 
       {(journeyModuleEnabled || lifecycleModuleEnabled) && (
@@ -291,6 +347,41 @@ export function WorkflowEditor({
           </table>
         </div>
       </div>
+
+      {transitions.size > 0 && (
+        <div>
+          <div className="mb-1 text-xs font-medium text-ink">Required fields per transition (WF-4)</div>
+          <p className="mb-2 text-[11px] text-slate">
+            Block a transition until these fields are already filled in (or set in the same edit).
+          </p>
+          <div className="space-y-1.5">
+            {[...transitions].map((pair) => {
+              const [from, to] = pair.split("|");
+              const fromLabel = statuses.find((s) => s.key === from)?.label ?? from;
+              const toLabel = statuses.find((s) => s.key === to)?.label ?? to;
+              const required = requiredFieldsMap.get(pair) ?? [];
+              return (
+                <div key={pair} className="flex flex-wrap items-center gap-3">
+                  <span className="w-40 shrink-0 truncate text-xs text-ink">
+                    {fromLabel} → {toLabel}
+                  </span>
+                  {REQUIRABLE_FIELDS.map((f) => (
+                    <label key={f} className="inline-flex items-center gap-1 text-[11px] text-ink">
+                      <input
+                        type="checkbox"
+                        checked={required.includes(f)}
+                        onChange={() => toggleRequiredField(pair, f)}
+                        className="h-3.5 w-3.5 accent-primary"
+                      />
+                      {REQUIRABLE_FIELD_LABEL[f]}
+                    </label>
+                  ))}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {message && (
         <p

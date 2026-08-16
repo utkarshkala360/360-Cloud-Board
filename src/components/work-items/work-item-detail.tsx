@@ -13,6 +13,7 @@ import {
   Building2,
   Target,
   CalendarRange,
+  Layers,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { StatusPill } from "@/components/work-items/status-pill";
@@ -86,6 +87,7 @@ type WorkItemProps = {
   initiativeId: string | null;
   sprintId: string | null;
   parentId: string | null;
+  isEpic: boolean;
   createdAt: string;
   updatedAt: string;
 };
@@ -395,6 +397,12 @@ export function WorkItemDetail({
                 <h1 className="font-heading text-ink text-2xl font-bold tracking-tight">
                   {item.title}
                 </h1>
+                {item.isEpic && (
+                  <span className="mt-1 inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
+                    <Layers className="h-3 w-3" />
+                    Epic
+                  </span>
+                )}
                 {canEdit && (
                   <button
                     type="button"
@@ -408,6 +416,18 @@ export function WorkItemDetail({
               </>
             )}
           </div>
+          {/* IT-8: only a top-level item can be an Epic — a sub-task can't
+              contain sub-tasks (validateSubtaskParent's "no grandchildren"),
+              so marking one an Epic would be a contradiction. */}
+          {canEdit && !parentRef && (
+            <button
+              type="button"
+              onClick={() => patchItem({ isEpic: !item.isEpic })}
+              className="text-primary hover:text-primary-hover mt-1.5 text-xs font-medium"
+            >
+              {item.isEpic ? "Unmark as Epic" : "Mark as Epic"}
+            </button>
+          )}
         </div>
 
         {error && (
@@ -531,6 +551,7 @@ export function WorkItemDetail({
             statuses={statuses}
             canEdit={canEdit}
             initialSubtasks={initialSubtasks}
+            isEpic={item.isEpic}
           />
         )}
 

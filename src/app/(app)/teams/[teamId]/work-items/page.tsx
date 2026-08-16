@@ -1,10 +1,10 @@
 import { redirect } from "next/navigation";
 import Link from "next/link";
-import { Plus, ClipboardList, ArrowLeft, CalendarClock, Columns3 } from "lucide-react";
+import { Plus, ClipboardList, ArrowLeft, Columns3 } from "lucide-react";
 import { ForbiddenState } from "@/components/layout/forbidden-state";
-import { StatusPill, resolveStatusMeta } from "@/components/work-items/status-pill";
-import { PriorityBadge } from "@/components/work-items/priority-badge";
+import { resolveStatusMeta } from "@/components/work-items/status-pill";
 import { ViewToolbar, type SavedViewOption } from "@/components/work-items/view-toolbar";
+import { WorkItemsTable, type WorkItemRow } from "@/components/work-items/work-items-table";
 import { requireTeamRole } from "@/lib/authz";
 import { getEffectiveWorkflow } from "@/lib/workflow";
 import { getTeamMentionCandidates } from "@/lib/work-items";
@@ -152,6 +152,11 @@ export default async function WorkItemsListPage({
   const groups = applyGroupBy(sorted, config.groupBy, labelForGroup);
 
   const canCreate = authz.role !== "viewer";
+  // IT-5: bulk-PATCHing goes through the same PATCH route as a single edit,
+  // which requires Team Member+ (requireTeamRole(teamId, "member")) — so
+  // bulk edit is gated identically to individual edit/create, not a
+  // separate permission.
+  const canBulkEdit = canCreate;
 
   const fieldOptions = {
     status: workflow.statuses.map((s) => ({ value: s.key, label: s.label })),
@@ -164,96 +169,31 @@ export default async function WorkItemsListPage({
     sprintId: sprints.map((s) => ({ value: String(s._id), label: s.name as string })),
   };
 
-  function renderRow(item: (typeof sorted)[number]) {
+  function toRow(item: (typeof sorted)[number]): WorkItemRow {
     const statusMeta = resolveStatusMeta(workflow.statuses, item.status);
     const assignee = item.assignee ? assigneeMap.get(item.assignee) : null;
     const due = formatDueDate(item.dueDate as Date | null);
-
-    return (
-      <tr key={String(item._id)} className="border-b border-border last:border-0 hover:bg-surface/50">
-        <td className="px-4 py-3">
-          <Link
-            href={`/teams/${teamId}/work-items/${item._id}`}
-            className="font-mono text-xs text-slate hover:text-primary"
-          >
-            {item.key}
-          </Link>
-        </td>
-        <td className="px-4 py-3">
-          <Link
-            href={`/teams/${teamId}/work-items/${item._id}`}
-            className="font-medium text-ink hover:text-primary"
-          >
-            {item.title}
-          </Link>
-          {item.labels && item.labels.length > 0 && (
-            <div className="mt-1 flex flex-wrap gap-1">
-              {item.labels.map((label) => (
-                <span
-                  key={label}
-                  className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-slate"
-                >
-                  {label}
-                </span>
-              ))}
-            </div>
-          )}
-        </td>
-        <td className="px-4 py-3">
-          <StatusPill label={statusMeta.label} category={statusMeta.category} />
-        </td>
-        <td className="px-4 py-3">
-          <PriorityBadge priority={item.priority} />
-        </td>
-        {isTicket && (
-          <td className="px-4 py-3">
-            {item.customerId ? (
-              <Link
-                href={`/customers/${item.customerId}`}
-                className="text-xs font-medium text-primary hover:text-primary-hover"
-              >
-                {customerMap.get(String(item.customerId)) ?? "—"}
-              </Link>
-            ) : (
-              <span className="text-xs text-slate">—</span>
-            )}
-          </td>
-        )}
-        <td className="px-4 py-3">
-          {assignee ? (
-            <div className="flex items-center gap-1.5">
-              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-primary/10 text-[9px] font-semibold text-primary">
-                {assignee.name
-                  .split(" ")
-                  .map((p: string) => p[0])
-                  .slice(0, 2)
-                  .join("")
-                  .toUpperCase()}
-              </span>
-              <span className="text-xs text-ink">{assignee.name}</span>
-            </div>
-          ) : (
-            <span className="text-xs text-slate">Unassigned</span>
-          )}
-        </td>
-        <td className="px-4 py-3">
-          {due ? (
-            <span
-              className={`inline-flex items-center gap-1 text-xs ${
-                due.isOverdue ? "font-medium text-status-blocked" : "text-slate"
-              }`}
-              title={due.title}
-            >
-              <CalendarClock className="h-3 w-3" />
-              {due.text}
-            </span>
-          ) : (
-            <span className="text-xs text-slate">—</span>
-          )}
-        </td>
-      </tr>
-    );
+    return {
+      id: String(item._id),
+      key: item.key,
+      title: item.title,
+      labels: item.labels ?? [],
+      statusLabel: statusMeta.label,
+      statusCategory: statusMeta.category,
+      priority: item.priority,
+      customerId: item.customerId ? String(item.customerId) : null,
+      customerName: item.customerId ? (customerMap.get(String(item.customerId)) ?? null) : null,
+      assigneeName: assignee?.name ?? null,
+      dueDateText: due?.text ?? null,
+      dueDateTitle: due?.title ?? null,
+      dueDateOverdue: due?.isOverdue ?? false,
+      isEpic: Boolean(item.isEpic),
+    };
   }
+
+  const statusOptions = fieldOptions.status;
+  const assigneeOptions = fieldOptions.assignee;
+  const sprintOptions = team.sprintsEnabled ? fieldOptions.sprintId : null;
 
   return (
 
@@ -341,40 +281,19 @@ export default async function WorkItemsListPage({
             </p>
           </div>
         ) : (
-          <div className="space-y-6">
-            {groups.map((group) => (
-              <div key={group.key}>
-                {group.label && (
-                  <div className="mb-2 flex items-center gap-2">
-                    <h2 className="text-xs font-semibold uppercase tracking-wider text-slate">
-                      {group.label}
-                    </h2>
-                    <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-slate">
-                      {group.items.length}
-                    </span>
-                  </div>
-                )}
-                <div className="overflow-hidden rounded-lg border border-border bg-panel shadow-xs">
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-sm">
-                      <thead>
-                        <tr className="border-b border-border bg-surface/60 text-[11px] font-semibold uppercase tracking-wider text-slate">
-                          <th className="px-4 py-2.5 font-semibold">Key</th>
-                          <th className="px-4 py-2.5 font-semibold">Title</th>
-                          <th className="px-4 py-2.5 font-semibold">Status</th>
-                          <th className="px-4 py-2.5 font-semibold">Priority</th>
-                          {isTicket && <th className="px-4 py-2.5 font-semibold">Customer</th>}
-                          <th className="px-4 py-2.5 font-semibold">Assignee</th>
-                          <th className="px-4 py-2.5 font-semibold">Due</th>
-                        </tr>
-                      </thead>
-                      <tbody>{group.items.map(renderRow)}</tbody>
-                    </table>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
+          <WorkItemsTable
+            teamId={teamId}
+            isTicket={isTicket}
+            canBulkEdit={canBulkEdit}
+            statusOptions={statusOptions}
+            assigneeOptions={assigneeOptions}
+            sprintOptions={sprintOptions}
+            groups={groups.map((group) => ({
+              key: group.key,
+              label: group.label,
+              items: group.items.map(toRow),
+            }))}
+          />
         )}
       </div>
   );

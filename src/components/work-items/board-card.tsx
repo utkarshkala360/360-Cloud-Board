@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { GripVertical, CalendarClock, Building2 } from "lucide-react";
+import { GripVertical, CalendarClock, Building2, Layers } from "lucide-react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { PriorityBadge } from "@/components/work-items/priority-badge";
@@ -28,6 +28,9 @@ export type BoardItem = {
   // to see who a Ticket belongs to without opening it. Null/absent for
   // every other template, so this adds nothing to a Task card.
   customerName?: string | null;
+  // IT-8: marks this card as an Epic container — purely a display flag,
+  // Epic children are ordinary cards with their own status.
+  isEpic?: boolean;
 };
 
 const PRIORITY_ACCENT: Record<Priority, string> = {
@@ -63,6 +66,12 @@ function CardBody({
       <p className="text-[10px] font-mono font-medium text-slate">{item.key}</p>
       <p className="line-clamp-2 text-xs font-medium leading-snug text-ink">{item.title}</p>
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        {item.isEpic && (
+          <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+            <Layers className="h-2.5 w-2.5" />
+            Epic
+          </span>
+        )}
         {statusMeta && <StatusPill label={statusMeta.label} category={statusMeta.category} />}
         <PriorityBadge priority={item.priority} />
         {item.labels.slice(0, 2).map((label) => (

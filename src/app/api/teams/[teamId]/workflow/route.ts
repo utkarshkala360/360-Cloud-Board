@@ -7,6 +7,7 @@ import { Workflow } from "@/models/Workflow";
 import { STATUS_CATEGORIES } from "@/lib/status-categories";
 import { STAGE_NUDGE_ENTITIES } from "@/lib/stage-nudge-types";
 import { JOURNEY_STAGE_KEYS, LIFECYCLE_STAGE_KEYS } from "@/lib/module-stages";
+import { REQUIRABLE_FIELDS } from "@/lib/transition-requirements";
 
 export async function GET(
   request: NextRequest,
@@ -54,12 +55,27 @@ const statusSchema = z.object({
   label: z.string().trim().min(1).max(60),
   category: z.enum(STATUS_CATEGORIES),
   stageNudge: stageNudgeSchema,
+  // BD-5: optional soft column limit — null/undefined means "no limit."
+  wipLimit: z.number().int().min(1).max(999).nullable().optional(),
 });
 
 const putSchema = z.object({
   type: z.string().trim().toLowerCase().min(1).max(40),
   statuses: z.array(statusSchema).min(1, "At least one status is required."),
-  transitions: z.array(z.object({ from: z.string(), to: z.string() })),
+  transitions: z.array(
+    z.object({
+      from: z.string(),
+      to: z.string(),
+      // WF-4: unknown values are dropped rather than rejected, so this
+      // route never has to change if a future phase adds another
+      // requirable field to the fixed set below without a matching schema
+      // bump here.
+      requiredFields: z
+        .array(z.string())
+        .default([])
+        .transform((values) => values.filter((v) => (REQUIRABLE_FIELDS as readonly string[]).includes(v))),
+    })
+  ),
 });
 
 // Team Admin (or Org Admin, inherited) only — WF-1.

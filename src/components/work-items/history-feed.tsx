@@ -75,6 +75,9 @@ function formatValue(
   if (field === "labels") {
     return Array.isArray(value) && value.length ? value.join(", ") : "(none)";
   }
+  if (field === "isEpic") {
+    return value ? "Epic" : "Not an Epic";
+  }
   if (field === "collaborators") {
     if (!Array.isArray(value) || value.length === 0) return "(none)";
     return value.map((id) => ctx.memberNames[String(id)] ?? "Someone").join(", ");
@@ -125,6 +128,7 @@ function fieldLabel(field: string | undefined, fields: FieldDefLite[]): string {
     dueDate: "Due date",
     originatedFromKind: "Origin type",
     originatedFromId: "Origin reference",
+    isEpic: "Epic status",
   };
   return labels[field] ?? field;
 }

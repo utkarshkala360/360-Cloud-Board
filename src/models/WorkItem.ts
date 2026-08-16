@@ -81,6 +81,14 @@ const WorkItemSchema = new Schema(
     // set together (enforced at the API layer, ORG-4).
     originatedFromKind: { type: String, enum: ORIGIN_KINDS, default: null },
     originatedFromId: { type: Schema.Types.ObjectId, default: null },
+
+    // IT-8: "Epic" is a semantic label on a parent-capable Work Item, not a
+    // second parent/child mechanism alongside sub-tasks — an Epic's children
+    // are just ordinary sub-tasks (parentId pointing here). Mutually
+    // exclusive with having a parentId of its own (enforced at the API
+    // layer, mirroring validateSubtaskParent's "no grandchildren" rule) —
+    // a sub-task can't itself be an Epic.
+    isEpic: { type: Boolean, default: false },
   },
   { timestamps: true }
 );

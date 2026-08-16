@@ -165,6 +165,7 @@ export default async function WorkItemDetailPage({
           initiativeId: item.initiativeId ? String(item.initiativeId) : null,
           sprintId: item.sprintId ? String(item.sprintId) : null,
           parentId: item.parentId ? String(item.parentId) : null,
+          isEpic: Boolean(item.isEpic),
           createdAt: item.createdAt.toISOString(),
           updatedAt: item.updatedAt.toISOString(),
         }}

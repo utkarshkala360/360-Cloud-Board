@@ -26,6 +26,7 @@ import { validateSubtaskParent } from "@/lib/work-item-subtasks";
 import { validateOriginInput } from "@/lib/origin-links";
 import { ORIGIN_KINDS } from "@/lib/origin-types";
 import { computeStageNudgeSuggestion, type StageNudgeSuggestion } from "@/lib/stage-nudge";
+import { missingRequiredFields, REQUIRABLE_FIELD_LABEL, type RequirableField } from "@/lib/transition-requirements";
 
 // MB-4: a real Team role (viewer+) is checked first; a Guest with a grant
 // on this specific item (or its Initiative) gets the same read access to
@@ -70,6 +71,8 @@ const patchSchema = z.object({
   // pattern as customerId/initiativeId.
   originatedFromKind: z.enum(ORIGIN_KINDS).nullable().optional(),
   originatedFromId: z.string().nullable().optional(),
+  // IT-8: mutually exclusive with having a parentId — validated below.
+  isEpic: z.boolean().optional(),
 });
 
 // Team Member and above may edit Work Items (Roles & Permissions Matrix).
@@ -232,12 +235,35 @@ export async function PATCH(
     if (data.parentId === null) {
       item.parentId = null;
     } else {
+      // IT-8: an Epic can't become someone else's sub-task — same
+      // "no grandchildren, no promoting a middle node" spirit
+      // validateSubtaskParent already enforces for parentId itself.
+      const isEpicAfter = data.isEpic !== undefined ? data.isEpic : item.isEpic;
+      if (isEpicAfter) {
+        return NextResponse.json(
+          { error: "An Epic can't become a sub-task." },
+          { status: 400 }
+        );
+      }
       const validated = await validateSubtaskParent(teamId, data.parentId, itemId);
       if (!validated.ok) {
         return NextResponse.json({ error: validated.error }, { status: 400 });
       }
       item.parentId = data.parentId;
     }
+  }
+
+  if (data.isEpic !== undefined) {
+    if (data.isEpic) {
+      const parentIdAfter = data.parentId !== undefined ? data.parentId : item.parentId;
+      if (parentIdAfter) {
+        return NextResponse.json(
+          { error: "A sub-task can't be marked as an Epic." },
+          { status: 400 }
+        );
+      }
+    }
+    item.isEpic = data.isEpic;
   }
 
   // XM-1: client always sends the pair together (either both null to clear,
@@ -273,6 +299,27 @@ export async function PATCH(
     item.customFields = mergedCustomFields;
   }
 
+  // WF-4: checked last, against the fully-merged `item` — so a request that
+  // sets e.g. both `status` and `assignee` together can satisfy an
+  // assignee-required transition in the same edit, not two round trips.
+  if (data.status !== undefined && data.status !== before.status) {
+    const workflow = await getEffectiveWorkflow(teamId, item.type);
+    const transition = workflow.transitions.find(
+      (t) => t.from === before.status && t.to === data.status
+    );
+    const missing = missingRequiredFields(item, transition?.requiredFields);
+    if (missing.length > 0) {
+      return NextResponse.json(
+        {
+          error: `Moving to "${statusLabels?.newLabel ?? data.status}" requires: ${missing
+            .map((f: RequirableField) => REQUIRABLE_FIELD_LABEL[f])
+            .join(", ")}.`,
+        },
+        { status: 400 }
+      );
+    }
+  }
+
   await item.save();
   const after = item.toObject();
 
@@ -290,6 +337,7 @@ export async function PATCH(
       "sprintId",
       "originatedFromKind",
       "originatedFromId",
+      "isEpic",
     ]),
     ...customFieldDiffs,
   ];

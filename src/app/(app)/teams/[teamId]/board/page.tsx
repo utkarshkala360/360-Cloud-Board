@@ -127,6 +127,7 @@ export default async function BoardPage({
     order: item.order ?? 0,
     createdAt: new Date(item.createdAt).toISOString(),
     customerName: item.customerId ? customerMap.get(String(item.customerId)) ?? null : null,
+    isEpic: Boolean(item.isEpic),
   }));
 
   const canEdit = authz.role !== "viewer";

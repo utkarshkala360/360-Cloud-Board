@@ -96,6 +96,7 @@ export default async function SprintDetailPage({
     dueDate: item.dueDate ? new Date(item.dueDate).toISOString() : null,
     order: item.order ?? 0,
     createdAt: new Date(item.createdAt).toISOString(),
+    isEpic: Boolean(item.isEpic),
   }));
 
   function toMoverItem(item: WorkItemDoc): MoverItem {

@@ -20,7 +20,14 @@ import { STATUS_CATEGORY_CLASSES, type StatusCategory } from "@/lib/status-categ
 import { orderBetween } from "@/lib/ordering";
 import type { WorkflowTransition } from "@/lib/workflow";
 
-export type BoardColumnDef = { key: string; label: string; category: StatusCategory };
+export type BoardColumnDef = {
+  key: string;
+  label: string;
+  category: StatusCategory;
+  // BD-5: optional soft cap — shown as a visual warning past this count,
+  // never enforced as a hard block on the drop itself.
+  wipLimit?: number | null;
+};
 
 const DOT_CLASSES: Record<StatusCategory, string> = {
   todo: "bg-status-todo",
@@ -61,6 +68,7 @@ function Column({
   isValidDropTarget: boolean;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: column.key });
+  const overLimit = !!column.wipLimit && items.length > column.wipLimit;
 
   return (
     <div className="flex w-72 shrink-0 flex-col rounded-lg border border-border bg-surface/60">
@@ -69,10 +77,23 @@ function Column({
           <span className={`h-2 w-2 rounded-full ${DOT_CLASSES[column.category]}`} />
           <span className="text-xs font-semibold text-ink">{column.label}</span>
         </div>
-        <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-slate">
+        <span
+          title={overLimit ? `Over the WIP limit of ${column.wipLimit}` : undefined}
+          className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
+            overLimit
+              ? "bg-status-blocked-bg text-status-blocked"
+              : "bg-muted text-slate"
+          }`}
+        >
           {items.length}
+          {column.wipLimit ? ` / ${column.wipLimit}` : ""}
         </span>
       </div>
+      {overLimit && (
+        <p className="border-b border-status-blocked-bg bg-status-blocked-bg px-3 py-1 text-[10px] font-medium text-status-blocked">
+          Over WIP limit — consider finishing some before starting more.
+        </p>
+      )}
       <SortableContext items={items.map((i) => i.id)} strategy={verticalListSortingStrategy}>
         <div
           ref={setNodeRef}

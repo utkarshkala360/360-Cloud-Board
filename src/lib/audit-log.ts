@@ -43,6 +43,7 @@ const FIELD_LABELS: Record<string, string> = {
   lifecycleStage: "Lifecycle Stage",
   originatedFromKind: "Origin type",
   originatedFromId: "Origin reference",
+  isEpic: "Epic status",
 };
 
 function fieldLabel(field: string | undefined): string {
@@ -75,6 +76,7 @@ function formatValue(
     return Number.isNaN(d.getTime()) ? String(value) : d.toLocaleDateString();
   }
   if (Array.isArray(value)) return value.length ? value.map(String).join(", ") : "(none)";
+  if (field === "isEpic") return value ? "Epic" : "Not an Epic";
   return String(value);
 }
 
