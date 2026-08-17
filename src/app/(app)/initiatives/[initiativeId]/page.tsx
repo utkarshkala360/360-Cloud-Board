@@ -1,7 +1,12 @@
 import { redirect } from "next/navigation";
 import mongoose from "mongoose";
 import { ForbiddenState } from "@/components/layout/forbidden-state";
-import { InitiativeDetail, type LinkedWorkItem, type StageHistoryEntry } from "@/components/initiatives/initiative-detail";
+import {
+  InitiativeDetail,
+  type LinkedWorkItem,
+  type StageHistoryEntry,
+  type InitiativeSprintPanel,
+} from "@/components/initiatives/initiative-detail";
 import { getCurrentMember } from "@/lib/get-current-member";
 import { resolveTeamRole } from "@/lib/authz";
 import { connectDB } from "@/lib/mongodb";
@@ -10,16 +15,18 @@ import { TeamMembership } from "@/models/TeamMembership";
 import { WorkItem, type WorkItemDoc } from "@/models/WorkItem";
 import { Team, type TeamDoc } from "@/models/Team";
 import { GuestGrant, type GuestGrantDoc } from "@/models/GuestGrant";
-import { Organization } from "@/models/Organization";
 import { ChangeHistory, type ChangeHistoryDoc } from "@/models/ChangeHistory";
 import { Member } from "@/models/Member";
 import { Customer } from "@/models/Customer";
 import { getEffectiveWorkflow } from "@/lib/workflow";
 import { resolveStatusMeta } from "@/components/work-items/status-pill";
-import { labelForTeam } from "@/lib/work-item-templates";
+import { labelForTeam, getWorkItemTemplateDefs } from "@/lib/work-item-templates";
 import { resolveOrigin } from "@/lib/origin-links";
-import { lifecycleStageLabel } from "@/lib/module-stages";
+import { getStageTrack, stageLabel } from "@/lib/stage-tracks";
 import { sortTimeline, type TimelineEntry } from "@/lib/timeline";
+import { computeBurndown } from "@/lib/sprint-reports";
+import type { BoardItem } from "@/components/work-items/board-card";
+import type { SprintStatus } from "@/lib/sprint-status";
 
 export default async function InitiativeDetailPage({
   params,
@@ -40,12 +47,12 @@ export default async function InitiativeDetailPage({
   }
 
   await connectDB();
-  const [initiative, hasTeamAdmin, org, customers] = await Promise.all([
+  const [initiative, hasTeamAdmin, lifecycleTrack, customers] = await Promise.all([
     Initiative.findOne({ _id: initiativeId, organizationId: member.organizationId }).lean<InitiativeDoc>(),
     member.orgRole === "org_admin"
       ? Promise.resolve(true)
       : TeamMembership.exists({ memberId: member._id, role: "admin" }),
-    Organization.findById(member.organizationId).lean<{ moduleLifecycleEnabled: boolean }>(),
+    getStageTrack(member.organizationId, "initiative"),
     Customer.find({ organizationId: member.organizationId }, "name").sort({ name: 1 }).lean(),
   ]);
 
@@ -99,6 +106,8 @@ export default async function InitiativeDetailPage({
     )
   );
 
+  const templates = await getWorkItemTemplateDefs(member.organizationId);
+
   const linkedItems: LinkedWorkItem[] = items.map((item) => {
     const workflow = workflowByCombo.get(`${item.teamId}|${item.type}`)!;
     const statusMeta = resolveStatusMeta(workflow.statuses, item.status);
@@ -108,7 +117,7 @@ export default async function InitiativeDetailPage({
       title: item.title,
       teamId: String(item.teamId),
       teamName: team?.name ?? "Unknown Team",
-      typeLabel: team ? labelForTeam(team) : "Work Item",
+      typeLabel: team ? labelForTeam(team, templates) : "Work Item",
       statusLabel: statusMeta.label,
       statusCategory: statusMeta.category,
       priority: item.priority as LinkedWorkItem["priority"],
@@ -122,7 +131,7 @@ export default async function InitiativeDetailPage({
         .lean<(GuestGrantDoc & { memberId: { _id: unknown; name: string; email: string } | null })[]>()
     : [];
 
-  const lifecycleModuleEnabled = org?.moduleLifecycleEnabled ?? false;
+  const lifecycleModuleEnabled = lifecycleTrack?.enabled ?? false;
   let stageHistory: StageHistoryEntry[] = [];
   if (lifecycleModuleEnabled) {
     const rows = await ChangeHistory.find({ initiativeId, field: "lifecycleStage" })
@@ -182,8 +191,8 @@ export default async function InitiativeDetailPage({
         createdAt: h.createdAt,
         kind: "stage_change",
         memberName: h.memberName,
-        oldLabel: lifecycleStageLabel(h.oldValue),
-        newLabel: lifecycleStageLabel(h.newValue),
+        oldLabel: stageLabel(lifecycleTrack, h.oldValue),
+        newLabel: stageLabel(lifecycleTrack, h.newValue),
       });
     }
   }
@@ -238,6 +247,82 @@ export default async function InitiativeDetailPage({
   }
   const timeline = sortTimeline(timelineEntries);
 
+  // Phase 16 (Design 2, Sprint/Initiative unification): the second render
+  // mode — set only when this Initiative is Team-run (teamId set). Reuses
+  // the exact same Board/Burndown data-shaping the old Sprint detail page
+  // did, just scoped by teamInitiativeId instead of sprintId.
+  let sprintProps: InitiativeSprintPanel | null = null;
+  if (initiative.teamId) {
+    const sprintTeamId = String(initiative.teamId);
+    const [sprintTeam, sprintRole] = await Promise.all([
+      Team.findById(sprintTeamId).lean<TeamDoc>(),
+      resolveTeamRole(member, sprintTeamId),
+    ]);
+    if (sprintTeam) {
+      const workItemType = sprintTeam.primaryWorkItemType;
+      const [workflow, sprintItems, backlogItems, burndown] = await Promise.all([
+        getEffectiveWorkflow(sprintTeamId, workItemType),
+        WorkItem.find({ teamId: sprintTeamId, type: workItemType, teamInitiativeId: initiative._id })
+          .sort({ order: 1, createdAt: 1 })
+          .lean<WorkItemDoc[]>(),
+        initiative.sprintStatus !== "completed"
+          ? WorkItem.find({ teamId: sprintTeamId, type: workItemType, teamInitiativeId: null })
+              .sort({ order: 1 })
+              .lean<WorkItemDoc[]>()
+          : Promise.resolve([]),
+        initiative.sprintStatus !== "planned"
+          ? computeBurndown(initiative)
+          : Promise.resolve({ totalItems: 0, points: [] }),
+      ]);
+
+      const assigneeIds = [...new Set(sprintItems.map((i) => i.assignee).filter(Boolean).map(String))];
+      const assignees = assigneeIds.length
+        ? await Member.find({ _id: { $in: assigneeIds } }, "name").lean()
+        : [];
+      const assigneeMap = new Map(assignees.map((a) => [String(a._id), a.name as string]));
+
+      const boardItems: BoardItem[] = sprintItems.map((item) => ({
+        id: String(item._id),
+        key: item.key,
+        title: item.title,
+        status: item.status,
+        priority: item.priority as BoardItem["priority"],
+        assigneeName: item.assignee ? assigneeMap.get(String(item.assignee)) ?? null : null,
+        labels: item.labels ?? [],
+        dueDate: item.dueDate ? new Date(item.dueDate).toISOString() : null,
+        order: item.order ?? 0,
+        createdAt: new Date(item.createdAt).toISOString(),
+        isEpic: Boolean(item.isEpic),
+      }));
+
+      function toMoverItem(item: WorkItemDoc) {
+        const statusMeta = resolveStatusMeta(workflow.statuses, item.status);
+        return {
+          id: String(item._id),
+          title: item.title,
+          statusLabel: statusMeta.label,
+          statusCategory: statusMeta.category,
+        };
+      }
+
+      sprintProps = {
+        teamId: sprintTeamId,
+        status: initiative.sprintStatus as SprintStatus,
+        goal: initiative.sprintGoal ?? "",
+        startDate: initiative.startDate ? new Date(initiative.startDate).toISOString() : new Date().toISOString(),
+        endDate: initiative.endDate ? new Date(initiative.endDate).toISOString() : new Date().toISOString(),
+        canManage: sprintRole === "member" || sprintRole === "admin",
+        boardItems,
+        columns: workflow.statuses,
+        transitions: workflow.transitions,
+        itemLabel: labelForTeam(sprintTeam, templates),
+        burndown,
+        initialSprintItems: sprintItems.map(toMoverItem),
+        initialBacklog: backlogItems.map(toMoverItem),
+      };
+    }
+  }
+
   return (
 
       <InitiativeDetail
@@ -251,12 +336,14 @@ export default async function InitiativeDetailPage({
           .filter((g) => g.memberId)
           .map((g) => ({ id: String(g._id), memberName: g.memberId!.name, memberEmail: g.memberId!.email }))}
         lifecycleModuleEnabled={lifecycleModuleEnabled}
+        lifecycleStages={lifecycleTrack?.stages ?? []}
         isOrgAdmin={member.orgRole === "org_admin"}
         initialLifecycleStage={initiative.lifecycleStage ?? null}
         stageHistory={stageHistory}
         initialOrigin={origin}
         customers={customers.map((c) => ({ id: String(c._id), name: c.name as string }))}
         timelineEntries={timeline}
+        sprint={sprintProps}
       />
   );
 }

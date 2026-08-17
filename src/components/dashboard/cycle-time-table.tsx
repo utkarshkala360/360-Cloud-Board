@@ -1,5 +1,5 @@
 import type { CycleTimeStat } from "@/lib/cycle-time";
-import { labelForType } from "@/lib/work-item-templates";
+import { labelForType, type TemplateDefLite } from "@/lib/work-item-templates";
 
 function formatHours(hours: number): string {
   if (hours < 24) return `${hours.toFixed(1)}h`;
@@ -10,8 +10,10 @@ function formatHours(hours: number): string {
 // done) per Work-Item-type, reconstructed by computeCycleTime() from the
 // existing status ChangeHistory trail — no new tracking, just a different
 // read of it (same "one audit engine, many reports" principle as RP-1's
-// burndown).
-export function CycleTimeTable({ stats }: { stats: CycleTimeStat[] }) {
+// burndown). `templates` comes from the parent (labelForType is now
+// registry-backed, Phase 16 Design 3, so it can no longer resolve a label
+// from a fixed const map on its own).
+export function CycleTimeTable({ stats, templates }: { stats: CycleTimeStat[]; templates: TemplateDefLite[] }) {
   if (stats.length === 0) {
     return <p className="text-xs text-slate">No completed Work Items in this scope yet.</p>;
   }
@@ -30,7 +32,7 @@ export function CycleTimeTable({ stats }: { stats: CycleTimeStat[] }) {
         <tbody>
           {stats.map((s) => (
             <tr key={s.type} className="border-b border-border last:border-0">
-              <td className="py-2.5 pr-4 font-medium text-ink">{labelForType(s.type)}</td>
+              <td className="py-2.5 pr-4 font-medium text-ink">{labelForType(s.type, templates)}</td>
               <td className="py-2.5 pr-4 text-slate">{s.count}</td>
               <td className="py-2.5 pr-4 text-slate">{formatHours(s.avgLeadTimeHours)}</td>
               <td className="py-2.5 pr-4 text-slate">{formatHours(s.avgCycleTimeHours)}</td>

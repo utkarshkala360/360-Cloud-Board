@@ -5,11 +5,10 @@ import { requireOrgAdmin } from "@/lib/authz";
 import { recordInitiativeStageChange } from "@/lib/work-item-history";
 import { connectDB } from "@/lib/mongodb";
 import { Initiative } from "@/models/Initiative";
-import { Organization } from "@/models/Organization";
-import { LIFECYCLE_STAGE_KEYS } from "@/lib/module-stages";
+import { getStageTrack } from "@/lib/stage-tracks";
 
 const patchSchema = z.object({
-  lifecycleStage: z.enum(LIFECYCLE_STAGE_KEYS as [string, ...string[]]).nullable(),
+  lifecycleStage: z.string().trim().min(1).max(40).nullable(),
 });
 
 // PL-1: "editable only by Org Admin" — a stricter floor than the rest of
@@ -40,14 +39,18 @@ export async function PATCH(
   }
 
   await connectDB();
-  const org = await Organization.findById(authz.member.organizationId).lean<{
-    moduleLifecycleEnabled: boolean;
-  }>();
-  if (!org?.moduleLifecycleEnabled) {
+  const track = await getStageTrack(authz.member.organizationId, "initiative");
+  if (!track?.enabled) {
     return NextResponse.json(
-      { error: "Module B (Product Lifecycle) is not enabled for this Organization." },
+      { error: "The Product Lifecycle Stage Track is not enabled for this Organization." },
       { status: 400 }
     );
+  }
+  if (
+    parsed.data.lifecycleStage !== null &&
+    !track.stages.some((s) => s.key === parsed.data.lifecycleStage)
+  ) {
+    return NextResponse.json({ error: "Not a valid stage for this Stage Track." }, { status: 400 });
   }
 
   const initiative = await Initiative.findOne({

@@ -16,6 +16,7 @@ import { Initiative } from "@/models/Initiative";
 import { Customer } from "@/models/Customer";
 import { WorkItem } from "@/models/WorkItem";
 import { DashboardView } from "@/models/DashboardView";
+import { getWorkItemTemplateDefs } from "@/lib/work-item-templates";
 
 // DB-1/DB-2: the Org-wide dashboard. Org Admins see every Team they have
 // (which, via MB-2 inheritance, is every Team in the Org) by default; a
@@ -49,7 +50,10 @@ export default async function DashboardPage({
     selectedTeamParam === "all" ? accessibleTeams.map((t) => t.id) : [selectedTeamParam];
 
   await connectDB();
-  const initiatives = await Initiative.find({ organizationId: member.organizationId }, "name")
+  // Phase 16 (Design 2): the dashboard's Initiative filter is the ORG-5
+  // cross-team tag only — a Team-run Initiative (teamId set) isn't a
+  // meaningful org-wide filter dimension here.
+  const initiatives = await Initiative.find({ organizationId: member.organizationId, teamId: null }, "name")
     .sort({ name: 1 })
     .lean();
   const initiativeIds = new Set(initiatives.map((i) => String(i._id)));
@@ -114,6 +118,7 @@ export default async function DashboardPage({
     assigneeNameById
   );
   const cycleTime = await computeCycleTime({ teamIds, initiativeId: initiativeIdParam });
+  const templates = await getWorkItemTemplateDefs(member.organizationId);
 
   const initialViews: DashboardViewOption[] = dashboardViewDocs.map((v) => ({
     id: String(v._id),
@@ -213,7 +218,14 @@ export default async function DashboardPage({
                 No Work Items match the current Team/Initiative filter — showing Sprint widgets only.
               </p>
             )}
-            <WidgetGrid widgets={activeWidgets} items={items} labelCtx={labelCtx} cycleTime={cycleTime} scope={scope} />
+            <WidgetGrid
+              widgets={activeWidgets}
+              items={items}
+              labelCtx={labelCtx}
+              cycleTime={cycleTime}
+              scope={scope}
+              templates={templates}
+            />
           </>
         )}
       </div>

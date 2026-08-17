@@ -133,6 +133,33 @@ export async function recordInitiativeStageChange(params: {
   });
 }
 
+/**
+ * Phase 16 (Design 1, StageTrack generalization): a Team's macroStage
+ * change, logged the same append-only way as Customer.journeyStage/
+ * Initiative.lifecycleStage above — the one new shape here is a row scoped
+ * by `teamId` alone (no `workItemId`/`customerId`/`initiativeId`), since a
+ * Team isn't itself a Work Item. `src/lib/audit-log.ts`'s CT-7 org audit
+ * log already matches rows by `teamId` for the Work-Item-history case, so a
+ * Team-only row surfaces there too, no separate read path needed.
+ */
+export async function recordTeamStageChange(params: {
+  teamId: Id;
+  memberId: Id;
+  oldValue: string | null;
+  newValue: string | null;
+}) {
+  await connectDB();
+  return ChangeHistory.create({
+    teamId: params.teamId,
+    memberId: params.memberId,
+    kind: "field_change",
+    field: "macroStage",
+    oldValue: params.oldValue,
+    newValue: params.newValue,
+    createdAt: new Date(),
+  });
+}
+
 /** IT-9: attachment add/remove events, logged the same append-only way as everything else in this collection. */
 export async function recordAttachmentChange(params: {
   workItemId: Id;

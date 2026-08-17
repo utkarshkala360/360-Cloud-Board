@@ -9,8 +9,9 @@ import {
 } from "@/lib/status-categories";
 import { Select, SelectOption } from "@/components/ui/select";
 import { STAGE_NUDGE_ENTITY_LABEL, type StageNudgeEntity } from "@/lib/stage-nudge-types";
-import { JOURNEY_STAGES, LIFECYCLE_STAGES } from "@/lib/module-stages";
 import { REQUIRABLE_FIELDS, REQUIRABLE_FIELD_LABEL } from "@/lib/transition-requirements";
+
+type StageOption = { key: string; label: string };
 
 type StageNudge = { entity: StageNudgeEntity; stage: string } | null | undefined;
 type StatusRow = {
@@ -40,16 +41,25 @@ export function WorkflowEditor({
   initialTransitions,
   journeyModuleEnabled = false,
   lifecycleModuleEnabled = false,
+  journeyStages = [],
+  lifecycleStages = [],
 }: {
   teamId: string;
   type: string;
   initialStatuses: StatusRow[];
   initialTransitions: TransitionPair[];
   // XM-3: which macro-stage entities this Org has turned on — only those
-  // are offered as a "suggest this stage" target below (CJ-5/PL-5: a
-  // Module that's off stays completely invisible, not just disabled).
+  // are offered as a "suggest this stage" target below (CJ-5/PL-5: a Stage
+  // Track that's off stays completely invisible, not just disabled).
   journeyModuleEnabled?: boolean;
   lifecycleModuleEnabled?: boolean;
+  // Phase 16 (Design 1, StageTrack generalization): the live `customer`/
+  // `initiative` StageTrack stage lists — this client component can no
+  // longer import the old fixed JOURNEY_STAGES/LIFECYCLE_STAGES arrays
+  // directly (they're gone), so its server-rendered parent fetches and
+  // passes them down.
+  journeyStages?: StageOption[];
+  lifecycleStages?: StageOption[];
 }) {
   const [statuses, setStatuses] = useState<StatusRow[]>(initialStatuses);
   const [transitions, setTransitions] = useState<Set<string>>(
@@ -254,9 +264,9 @@ export function WorkflowEditor({
               const entity = s.stageNudge?.entity ?? "__none__";
               const stageOptions =
                 s.stageNudge?.entity === "journeyStage"
-                  ? JOURNEY_STAGES
+                  ? journeyStages
                   : s.stageNudge?.entity === "lifecycleStage"
-                    ? LIFECYCLE_STAGES
+                    ? lifecycleStages
                     : [];
               return (
                 <div key={s.key} className="flex flex-wrap items-center gap-2">
@@ -269,8 +279,8 @@ export function WorkflowEditor({
                         return;
                       }
                       const e = v as StageNudgeEntity;
-                      const defaultStage = (e === "journeyStage" ? JOURNEY_STAGES : LIFECYCLE_STAGES)[0]
-                        .key;
+                      const defaultStage = (e === "journeyStage" ? journeyStages : lifecycleStages)[0]?.key;
+                      if (!defaultStage) return;
                       setStageNudge(s.key, { entity: e, stage: defaultStage });
                     }}
                     className={`${inputClass} w-44`}

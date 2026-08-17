@@ -6,7 +6,16 @@ import Link from "next/link";
 import { Pencil, Check, X, Plus, Trash2, Ticket as TicketIcon } from "lucide-react";
 import { StatusPill } from "@/components/work-items/status-pill";
 import { PriorityBadge } from "@/components/work-items/priority-badge";
-import { JOURNEY_STAGES, journeyStageLabel } from "@/lib/module-stages";
+type StageOption = { key: string; label: string };
+
+// Phase 16 (Design 1, StageTrack generalization): the live `customer`
+// StageTrack's stage list, no longer a fixed JOURNEY_STAGES const array —
+// this client component receives it as a prop from its server-rendered
+// parent instead of importing it directly.
+function stageLabelFrom(stages: StageOption[], key: string | null): string {
+  if (!key) return "—";
+  return stages.find((s) => s.key === key)?.label ?? "—";
+}
 import { MemberHoverCard } from "@/components/ui/member-hover-card";
 import { Select, SelectOption } from "@/components/ui/select";
 import { TimelineFeed } from "@/components/shared/timeline-feed";
@@ -45,6 +54,7 @@ export function CustomerDetail({
   linkedTickets,
   hiddenCount = 0,
   journeyModuleEnabled = false,
+  journeyStages = [],
   isOrgAdmin = false,
   initialJourneyStage = null,
   stageHistory = [],
@@ -57,6 +67,7 @@ export function CustomerDetail({
   linkedTickets: LinkedTicket[];
   hiddenCount?: number;
   journeyModuleEnabled?: boolean;
+  journeyStages?: StageOption[];
   isOrgAdmin?: boolean;
   initialJourneyStage?: string | null;
   stageHistory?: StageHistoryEntry[];
@@ -244,7 +255,7 @@ export function CustomerDetail({
                 placeholder="Not set"
                 className="h-8 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
               >
-                {JOURNEY_STAGES.map((s) => (
+                {journeyStages.map((s) => (
                   <SelectOption key={s.key} value={s.key}>
                     {s.label}
                   </SelectOption>
@@ -252,7 +263,7 @@ export function CustomerDetail({
               </Select>
             ) : (
               <span className="inline-flex items-center rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
-                {journeyStageLabel(journeyStage)}
+                {stageLabelFrom(journeyStages, journeyStage)}
               </span>
             )}
             {stageHistory.length > 0 && (
@@ -263,7 +274,7 @@ export function CustomerDetail({
                       <span className="font-medium text-ink">{h.memberName}</span>
                     </MemberHoverCard>{" "}
                     moved{" "}
-                    {journeyStageLabel(h.oldValue)} → {journeyStageLabel(h.newValue)} ·{" "}
+                    {stageLabelFrom(journeyStages, h.oldValue)} → {stageLabelFrom(journeyStages, h.newValue)} ·{" "}
                     <span title={fullDateTimeTitle(h.createdAt)}>
                       {new Date(h.createdAt).toLocaleDateString()}
                     </span>

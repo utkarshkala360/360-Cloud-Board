@@ -6,7 +6,7 @@ import { connectDB } from "@/lib/mongodb";
 import { Workflow } from "@/models/Workflow";
 import { STATUS_CATEGORIES } from "@/lib/status-categories";
 import { STAGE_NUDGE_ENTITIES } from "@/lib/stage-nudge-types";
-import { JOURNEY_STAGE_KEYS, LIFECYCLE_STAGE_KEYS } from "@/lib/module-stages";
+import { getStageTrack } from "@/lib/stage-tracks";
 import { REQUIRABLE_FIELDS } from "@/lib/transition-requirements";
 
 export async function GET(
@@ -26,23 +26,18 @@ export async function GET(
 
 // XM-3: an optional, Team-Admin-configured suggestion — "when this status
 // is set, suggest advancing the linked Customer's/Initiative's macro
-// stage." Validated here the same way statuses/transitions already are;
-// applied (never auto-applied — CJ-3/PL-3) in the Work Item PATCH route.
+// stage." Shape validated here; the actual stage KEY is checked against the
+// live StageTrack further down in PUT (Phase 16 — was a fixed
+// JOURNEY_STAGE_KEYS/LIFECYCLE_STAGE_KEYS array, now dynamic, so this can't
+// be a synchronous Zod refine anymore). Applied (never auto-applied —
+// CJ-3/PL-3) in the Work Item PATCH route.
 const stageNudgeSchema = z
   .object({
     entity: z.enum(STAGE_NUDGE_ENTITIES),
-    stage: z.string(),
+    stage: z.string().trim().min(1).max(40),
   })
   .nullable()
-  .optional()
-  .refine(
-    (v) =>
-      !v ||
-      (v.entity === "journeyStage"
-        ? (JOURNEY_STAGE_KEYS as readonly string[]).includes(v.stage)
-        : (LIFECYCLE_STAGE_KEYS as readonly string[]).includes(v.stage)),
-    { message: "Not a valid stage for that entity." }
-  );
+  .optional();
 
 const statusSchema = z.object({
   key: z
@@ -109,6 +104,20 @@ export async function PUT(
         { error: "Transitions can only reference defined statuses." },
         { status: 400 }
       );
+    }
+  }
+
+  const nudges = statuses.map((s) => s.stageNudge).filter((n): n is NonNullable<typeof n> => !!n);
+  if (nudges.length > 0) {
+    const [customerTrack, initiativeTrack] = await Promise.all([
+      getStageTrack(authz.member.organizationId, "customer"),
+      getStageTrack(authz.member.organizationId, "initiative"),
+    ]);
+    for (const n of nudges) {
+      const track = n.entity === "journeyStage" ? customerTrack : initiativeTrack;
+      if (!track?.stages.some((s) => s.key === n.stage)) {
+        return NextResponse.json({ error: "Not a valid stage for that entity." }, { status: 400 });
+      }
     }
   }
 

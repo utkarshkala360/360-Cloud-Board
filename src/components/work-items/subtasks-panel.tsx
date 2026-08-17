@@ -2,17 +2,31 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { ListTree, Plus, X } from "lucide-react";
+import { ListTree, Plus, X, List, Columns3 } from "lucide-react";
 import { StatusPill, resolveStatusMeta } from "@/components/work-items/status-pill";
 import { Select, SelectOption } from "@/components/ui/select";
-import type { StatusCategory } from "@/lib/status-categories";
+import { BoardView } from "@/components/work-items/board-view";
+import type { BoardItem } from "@/components/work-items/board-card";
+import type { WorkflowTransition } from "@/lib/workflow";
+import type { StatusCategory, Priority } from "@/lib/status-categories";
 import { toast } from "sonner";
 
+// IT-12 (Phase 16): a sub-task carries every BoardItem field now, not just
+// {id,key,title,status} — the new Board view mode below needs the full
+// shape, and this is the one array both List and Board render from, so a
+// create/link/unlink in either mode is immediately reflected in the other.
 export type SubtaskItem = {
   id: string;
   key: string;
   title: string;
   status: string;
+  priority: Priority;
+  assigneeName: string | null;
+  labels: string[];
+  dueDate: string | null;
+  order: number;
+  createdAt: string;
+  isEpic: boolean;
 };
 
 type StatusOption = { key: string; label: string; category: StatusCategory };
@@ -21,10 +35,45 @@ type EligibleItem = { id: string; key: string; title: string };
 const inputClass =
   "h-8 rounded-md border border-border bg-surface px-2.5 text-xs text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary";
 
+function toSubtaskItem(w: {
+  _id: string;
+  key: string;
+  title: string;
+  status: string;
+  priority?: string;
+  labels?: string[];
+  dueDate?: string | null;
+  order?: number;
+  createdAt?: string;
+  isEpic?: boolean;
+}): SubtaskItem {
+  return {
+    id: String(w._id),
+    key: w.key,
+    title: w.title,
+    status: w.status,
+    priority: (w.priority as Priority) ?? "medium",
+    assigneeName: null,
+    labels: w.labels ?? [],
+    dueDate: w.dueDate ?? null,
+    order: w.order ?? 0,
+    createdAt: w.createdAt ?? new Date().toISOString(),
+    isEpic: Boolean(w.isEpic),
+  };
+}
+
 // Sub-tasks are just ordinary Work Items with a parentId (capped one level
 // deep — see validateSubtaskParent). "New" creates one directly; "Link
 // existing" fetches the Team's own item list and offers whichever ones
 // aren't already someone's parent or child (server re-validates regardless).
+//
+// IT-12 (Phase 16): a List/Board toggle next to the flat list — Board mode
+// reuses the already-shared, already-generic <BoardView> component, scoped
+// by `{ parentId: itemId }` instead of `{ teamId, type }`/
+// `{ teamId, teamInitiativeId }` (BoardView itself needs no changes — this
+// is a genuine reuse of its existing generic scoping, not a new component,
+// Non-Negotiable #6). Children are already same-Team by
+// validateSubtaskParent, so the parent's own Workflow columns apply as-is.
 export function SubtasksPanel({
   teamId,
   itemId,
@@ -32,6 +81,7 @@ export function SubtasksPanel({
   itemCustomerId,
   typeLabel,
   statuses,
+  transitions,
   canEdit,
   initialSubtasks,
   isEpic = false,
@@ -44,6 +94,7 @@ export function SubtasksPanel({
   itemCustomerId?: string | null;
   typeLabel: string;
   statuses: StatusOption[];
+  transitions: WorkflowTransition[];
   canEdit: boolean;
   initialSubtasks: SubtaskItem[];
   // IT-8: an Epic is a plain Work Item with isEpic=true — its "sub-tasks"
@@ -52,6 +103,7 @@ export function SubtasksPanel({
   isEpic?: boolean;
 }) {
   const [subtasks, setSubtasks] = useState(initialSubtasks);
+  const [view, setView] = useState<"list" | "board">("list");
   const [mode, setMode] = useState<"none" | "new" | "link">("none");
   const [newTitle, setNewTitle] = useState("");
   const [eligible, setEligible] = useState<EligibleItem[] | null>(null);
@@ -91,10 +143,7 @@ export function SubtasksPanel({
       return;
     }
     const { workItem } = await res.json();
-    setSubtasks((prev) => [
-      ...prev,
-      { id: String(workItem._id), key: workItem.key, title: workItem.title, status: workItem.status },
-    ]);
+    setSubtasks((prev) => [...prev, toSubtaskItem(workItem)]);
     reset();
   }
 
@@ -131,10 +180,7 @@ export function SubtasksPanel({
       return;
     }
     const { workItem } = await res.json();
-    setSubtasks((prev) => [
-      ...prev,
-      { id: String(workItem._id), key: workItem.key, title: workItem.title, status: workItem.status },
-    ]);
+    setSubtasks((prev) => [...prev, toSubtaskItem(workItem)]);
     reset();
   }
 
@@ -152,9 +198,23 @@ export function SubtasksPanel({
     toast.success("Sub-task removed — the item itself wasn't deleted.");
   }
 
+  const boardItems: BoardItem[] = subtasks.map((s) => ({
+    id: s.id,
+    key: s.key,
+    title: s.title,
+    status: s.status,
+    priority: s.priority,
+    assigneeName: s.assigneeName,
+    labels: s.labels,
+    dueDate: s.dueDate,
+    order: s.order,
+    createdAt: s.createdAt,
+    isEpic: s.isEpic,
+  }));
+
   return (
     <div className="rounded-lg border border-border bg-panel p-5 shadow-xs">
-      <div className="mb-3 flex items-center justify-between">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <div className="text-[11px] font-semibold uppercase tracking-wider text-slate">
             {isEpic ? "Epic progress" : "Sub-tasks"}
@@ -165,25 +225,53 @@ export function SubtasksPanel({
             </span>
           )}
         </div>
-        {canEdit && mode === "none" && (
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setMode("new")}
-              className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:text-primary-hover"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              New
-            </button>
-            <button
-              type="button"
-              onClick={openLink}
-              className="text-xs font-medium text-primary hover:text-primary-hover"
-            >
-              Link existing
-            </button>
-          </div>
-        )}
+        <div className="flex items-center gap-3">
+          {subtasks.length > 0 && (
+            <div className="inline-flex rounded-md border border-border bg-surface p-0.5">
+              <button
+                type="button"
+                aria-label="List view"
+                onClick={() => setView("list")}
+                className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+                  view === "list" ? "bg-primary text-primary-foreground" : "text-slate hover:text-ink"
+                }`}
+              >
+                <List className="h-3 w-3" />
+                List
+              </button>
+              <button
+                type="button"
+                aria-label="Board view"
+                onClick={() => setView("board")}
+                className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+                  view === "board" ? "bg-primary text-primary-foreground" : "text-slate hover:text-ink"
+                }`}
+              >
+                <Columns3 className="h-3 w-3" />
+                Board
+              </button>
+            </div>
+          )}
+          {canEdit && mode === "none" && (
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setMode("new")}
+                className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:text-primary-hover"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                New
+              </button>
+              <button
+                type="button"
+                onClick={openLink}
+                className="text-xs font-medium text-primary hover:text-primary-hover"
+              >
+                Link existing
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {isEpic && subtasks.length > 0 && (
@@ -207,6 +295,16 @@ export function SubtasksPanel({
           </div>
           <p className="text-xs text-slate">No sub-{typeLabel.toLowerCase()}s yet.</p>
         </div>
+      ) : view === "board" ? (
+        <BoardView
+          teamId={teamId}
+          itemHrefBase={`/teams/${teamId}/work-items`}
+          columns={statuses}
+          transitions={transitions}
+          initialItems={boardItems}
+          canEdit={canEdit}
+          itemLabel={typeLabel}
+        />
       ) : (
         <ul className="divide-y divide-border">
           {subtasks.map((s) => {

@@ -41,6 +41,7 @@ const FIELD_LABELS: Record<string, string> = {
   initiativeId: "Initiative",
   journeyStage: "Journey Stage",
   lifecycleStage: "Lifecycle Stage",
+  macroStage: "Macro Stage",
   originatedFromKind: "Origin type",
   originatedFromId: "Origin reference",
   isEpic: "Epic status",
@@ -212,6 +213,12 @@ export async function listOrgAuditLog(params: {
       const name = initiativeNameById.get(String(row.initiativeId));
       entityLabel = name ? `Initiative: ${name}` : "Deleted Initiative";
       entityHref = name ? `/initiatives/${row.initiativeId}` : null;
+    } else if (row.teamId) {
+      // Phase 16 (Design 1): a Team's own macroStage change — the one row
+      // shape scoped by teamId alone, no workItemId/customerId/initiativeId
+      // (see recordTeamStageChange, src/lib/work-item-history.ts).
+      entityLabel = teamName ? `Team: ${teamName}` : "Deleted Team";
+      entityHref = teamName ? `/settings/teams/${row.teamId}` : null;
     } else {
       entityLabel = "Unknown";
       entityHref = null;

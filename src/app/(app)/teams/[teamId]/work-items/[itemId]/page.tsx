@@ -10,14 +10,14 @@ import { ChangeHistory, type ChangeHistoryDoc } from "@/models/ChangeHistory";
 import { Team, type TeamDoc } from "@/models/Team";
 import { Member } from "@/models/Member";
 import { Customer } from "@/models/Customer";
-import { Initiative } from "@/models/Initiative";
+import { Initiative, type InitiativeDoc } from "@/models/Initiative";
 import { GuestGrant, type GuestGrantDoc } from "@/models/GuestGrant";
-import { Sprint, type SprintDoc } from "@/models/Sprint";
 import { Attachment, type AttachmentDoc } from "@/models/Attachment";
-import { WorkItem } from "@/models/WorkItem";
-import { labelForTeam } from "@/lib/work-item-templates";
+import { WorkItem, type WorkItemDoc } from "@/models/WorkItem";
+import { labelForTeam, getWorkItemTemplateDefs } from "@/lib/work-item-templates";
 import { getLinksForWorkItem } from "@/lib/work-item-links";
 import { resolveOrigin } from "@/lib/origin-links";
+import { getStageTrack } from "@/lib/stage-tracks";
 
 export default async function WorkItemDetailPage({
   params,
@@ -60,7 +60,7 @@ export default async function WorkItemDetailPage({
     );
   }
 
-  const [workflow, fieldDefs, teamMembers, mentionCandidates, collaboratorMembers, subtasks, parentDoc, history, customers, initiatives, links, guestGrants, sprints, attachments, existingLabels, origin] =
+  const [workflow, fieldDefs, teamMembers, mentionCandidates, collaboratorMembers, subtasks, parentDoc, history, customers, initiatives, links, guestGrants, sprints, attachments, existingLabels, origin, templates, workItemStageTrack] =
     await Promise.all([
       getEffectiveWorkflow(teamId, item.type),
       getFieldDefs(teamId, item.type),
@@ -69,7 +69,11 @@ export default async function WorkItemDetailPage({
       item.collaborators?.length
         ? Member.find({ _id: { $in: item.collaborators } }, "name email").lean()
         : Promise.resolve([]),
-      WorkItem.find({ parentId: itemId, teamId }, "key title status").lean(),
+      // IT-12 (Phase 16): full docs, not just "key title status" — the new
+      // nested Board view mode needs every BoardItem field (status,
+      // priority, assignee, labels, dueDate, order, isEpic), the same shape
+      // the Team board already builds from a WorkItem.find().
+      WorkItem.find({ parentId: itemId, teamId }).sort({ order: 1, createdAt: 1 }).lean<WorkItemDoc[]>(),
       item.parentId
         ? WorkItem.findOne({ _id: item.parentId, teamId }, "key title").lean()
         : Promise.resolve(null),
@@ -82,7 +86,9 @@ export default async function WorkItemDetailPage({
       Customer.find({ organizationId: access.member.organizationId }, "name")
         .sort({ name: 1 })
         .lean(),
-      Initiative.find({ organizationId: access.member.organizationId }, "name").sort({ name: 1 }).lean(),
+      Initiative.find({ organizationId: access.member.organizationId, teamId: null }, "name")
+        .sort({ name: 1 })
+        .lean(),
       isGuest ? Promise.resolve([]) : getLinksForWorkItem(itemId, access.member),
       canManageGuests
         ? GuestGrant.find({ workItemId: itemId })
@@ -92,14 +98,18 @@ export default async function WorkItemDetailPage({
         : Promise.resolve([]),
       // BD-3: only fetched for a Team that opted into Sprints — the field
       // itself is hidden entirely on the detail component otherwise.
+      // Phase 16 (Design 2): queries Initiative{teamId} instead of the
+      // deleted Sprint model.
       team.sprintsEnabled
-        ? Sprint.find({ teamId }).sort({ startDate: 1 }).lean<SprintDoc[]>()
+        ? Initiative.find({ teamId }).sort({ startDate: 1 }).lean<InitiativeDoc[]>()
         : Promise.resolve([]),
       Attachment.find({ workItemId: itemId, isLatest: true, deletedAt: null })
         .sort({ createdAt: 1 })
         .lean<AttachmentDoc[]>(),
       WorkItem.distinct("labels", { teamId, type: item.type }) as Promise<string[]>,
       resolveOrigin(item.originatedFromKind, item.originatedFromId, access.member),
+      getWorkItemTemplateDefs(access.member.organizationId),
+      getStageTrack(access.member.organizationId, "work_item"),
     ]);
 
   const referencedIds = new Set<string>();
@@ -116,6 +126,9 @@ export default async function WorkItemDetailPage({
   }
   for (const a of attachments) {
     referencedIds.add(String(a.uploadedBy));
+  }
+  for (const s of subtasks) {
+    if (s.assignee) referencedIds.add(String(s.assignee));
   }
 
   await connectDB();
@@ -142,7 +155,11 @@ export default async function WorkItemDetailPage({
       <WorkItemDetail
         teamId={teamId}
         teamName={team.name}
-        typeLabel={labelForTeam(team)}
+        typeLabel={labelForTeam(team, templates)}
+        requiresCustomer={templates.find((t) => t.key === item.type)?.requiresCustomer ?? item.type === "ticket"}
+        isOrgAdmin={access.member.orgRole === "org_admin"}
+        workItemStageTrackEnabled={workItemStageTrack?.enabled ?? false}
+        workItemStages={workItemStageTrack?.stages ?? []}
         canEdit={canEdit}
         canComment={canComment}
         isGuest={isGuest}
@@ -163,9 +180,10 @@ export default async function WorkItemDetailPage({
           customFields: (item.customFields as Record<string, unknown>) ?? {},
           customerId: item.customerId ? String(item.customerId) : null,
           initiativeId: item.initiativeId ? String(item.initiativeId) : null,
-          sprintId: item.sprintId ? String(item.sprintId) : null,
+          teamInitiativeId: item.teamInitiativeId ? String(item.teamInitiativeId) : null,
           parentId: item.parentId ? String(item.parentId) : null,
           isEpic: Boolean(item.isEpic),
+          macroStage: item.macroStage ?? null,
           createdAt: item.createdAt.toISOString(),
           updatedAt: item.updatedAt.toISOString(),
         }}
@@ -176,7 +194,7 @@ export default async function WorkItemDetailPage({
         mentionCandidates={mentionCandidates}
         customers={customers.map((c) => ({ id: String(c._id), name: c.name as string }))}
         initiatives={initiatives.map((i) => ({ id: String(i._id), name: i.name as string }))}
-        sprints={sprints.map((s) => ({ id: String(s._id), name: s.name, status: s.status }))}
+        sprints={sprints.map((s) => ({ id: String(s._id), name: s.name, status: s.sprintStatus }))}
         memberNames={memberNames}
         memberEmails={memberEmails}
         initialLinks={links}
@@ -219,9 +237,16 @@ export default async function WorkItemDetailPage({
         }))}
         initialSubtasks={subtasks.map((s) => ({
           id: String(s._id),
-          key: s.key as string,
-          title: s.title as string,
-          status: s.status as string,
+          key: s.key,
+          title: s.title,
+          status: s.status,
+          priority: s.priority as WorkItemDoc["priority"],
+          assigneeName: s.assignee ? memberNames[String(s.assignee)] ?? null : null,
+          labels: s.labels ?? [],
+          dueDate: s.dueDate ? new Date(s.dueDate).toISOString() : null,
+          order: s.order ?? 0,
+          createdAt: new Date(s.createdAt).toISOString(),
+          isEpic: Boolean(s.isEpic),
         }))}
         parentRef={
           parentDoc

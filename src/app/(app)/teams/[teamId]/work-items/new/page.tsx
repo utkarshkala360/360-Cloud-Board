@@ -10,7 +10,7 @@ import { Team, type TeamDoc } from "@/models/Team";
 import { Customer } from "@/models/Customer";
 import { Initiative } from "@/models/Initiative";
 import { WorkItem } from "@/models/WorkItem";
-import { labelForTeam } from "@/lib/work-item-templates";
+import { labelForTeam, getWorkItemTemplateDefs } from "@/lib/work-item-templates";
 
 export default async function NewWorkItemPage({
   params,
@@ -48,7 +48,8 @@ export default async function NewWorkItemPage({
   }
 
   const workItemType = team.primaryWorkItemType;
-  const isTicket = workItemType === "ticket";
+  const templates = await getWorkItemTemplateDefs(authz.member.organizationId);
+  const isTicket = templates.find((t) => t.key === workItemType)?.requiresCustomer ?? workItemType === "ticket";
 
   const [workflow, fieldDefs, teamMembers, mentionCandidates, customers, initiatives, existingLabels] = await Promise.all([
     getEffectiveWorkflow(teamId, workItemType),
@@ -56,7 +57,13 @@ export default async function NewWorkItemPage({
     getTeamMentionCandidates(teamId),
     getOrgMentionCandidates(String(authz.member.organizationId)),
     isTicket ? Customer.find({ organizationId: authz.member.organizationId }, "name").sort({ name: 1 }).lean() : Promise.resolve([]),
-    Initiative.find({ organizationId: authz.member.organizationId }, "name").sort({ name: 1 }).lean(),
+    // Phase 16 (Design 2): Team-run Initiatives (teamId set) aren't
+    // offered in the cross-team tag picker — a Work Item tags an ordinary
+    // Initiative here; its Sprint assignment is the separate `teamInitiativeId`
+    // field on the create form.
+    Initiative.find({ organizationId: authz.member.organizationId, teamId: null }, "name")
+      .sort({ name: 1 })
+      .lean(),
     WorkItem.distinct("labels", { teamId, type: workItemType }) as Promise<string[]>,
   ]);
 
@@ -74,7 +81,8 @@ export default async function NewWorkItemPage({
         teamId={teamId}
         teamName={team.name}
         type={workItemType}
-        typeLabel={labelForTeam(team)}
+        typeLabel={labelForTeam(team, templates)}
+        requiresCustomer={isTicket}
         statuses={workflow.statuses}
         fields={fields}
         teamMembers={teamMembers}

@@ -30,7 +30,7 @@
 8. Module A: Customer Journey
 9. Module B: Product Lifecycle
 10. Cross-Module Mechanics
-11. Module Governance
+11. Stage Track Governance (formerly Module Governance)
 12. Explicitly Out of Scope for v1
 13. Success Metrics (v1)
 14. Open Questions
@@ -119,12 +119,14 @@ All of the Core Platform requirements in §7 were marked v1 must-haves, but buil
 
 ## 6. Architecture: Core Platform vs. Modules
 
-- **Core Platform (§7):** Organization, Team, Member, the generic Work Item engine (Task/Ticket templates, per-Team custom workflows and fields), RBAC, immutable change history, cross-team linking, the Initiative tag, Guest access, per-Team display labels, and the Org-wide dashboard. Every Team can operate on the Core Platform alone, with no Module ever touching it.
-- **A Module (§8–§11) adds, at most:**
-  - One macro stage field on an Organization-level entity (Customer or Initiative) — a short, fixed list of stages, editable only by Org Admin.
+~~Original v0.4/v0.5 scope: Core Platform (§7) plus exactly two fixed Modules (§8–§9), each adding one macro stage field — a short, Org-Admin-edited-but-otherwise-fixed list — to exactly one Organization-level entity (Customer or Initiative).~~ — **overridden by direct user request, August 17, 2026** (see ARCHITECTURE.md's "Phase 16 — Modules Generalization, Sprint/Initiative Unification, Configurable Templates, Settings Reorg" Build Log entry). Modules generalize into **Stage Tracks**: a Stage Track is a named, fully editable list of stages an Org Admin can add/rename/reorder/remove, targeting any entity type the platform defines — v1 ships four tracks (`customer`, `initiative`, `team`, `work_item`), one per entity, each independently toggleable. The `customer` and `initiative` tracks are the direct continuation of the former Module A (Customer Journey) and Module B (Product Lifecycle) — same default stage content, same default enabled/disabled state — so an existing installation sees zero behavior change until an Org Admin edits a track's stages or turns on one of the two new ones. §11 (renamed "Stage Track Governance") describes the generalized mechanism.
+
+- **Core Platform (§7):** Organization, Team, Member, the generic Work Item engine (Task/Ticket templates — see §7.9 for how the template list itself is now Org-Admin-managed rather than fixed —, per-Team custom workflows and fields), RBAC, immutable change history, cross-team linking, the Initiative tag (which, per the updated §7.6/ORG-5, can also carry Sprint-style time-boxing when owned by a Team), Guest access, per-Team display labels, and the Org-wide dashboard. Every Team can operate on the Core Platform alone, with no Stage Track ever touching it.
+- **A Stage Track (§8–§11) adds, at most:**
+  - One macro stage field on the entity type it targets (Customer, Initiative, Team, or Work Item) — an editable, Org-Admin-managed list of stages.
   - Stage-change logging, using the same change-history mechanism Work Items already use — no separate audit engine.
 
-A Module never changes how a Team's own workflow, custom fields, or board works — every Team keeps full ownership of its local process (§7.3) whether a Module is on or off. Modules are toggled independently, org-wide, by Org Admin. This document scopes exactly two Modules, but the architecture doesn't hardcode "exactly two" — a future Module follows the same shape (§11, MG-3).
+A Stage Track never changes how a Team's own workflow, custom fields, or board works — every Team keeps full ownership of its local process (§7.3) whether a Track is on or off. Stage Tracks are toggled independently, org-wide, by Org Admin, and their stage lists are themselves editable, not fixed constants — the architecture doesn't hardcode any particular stage list or "exactly two Modules" (§11, MG-3, now realized literally: a third and fourth track already exist).
 
 ---
 
@@ -146,6 +148,7 @@ A Module never changes how a Team's own workflow, custom fields, or board works 
 | **IT-9** | A user can attach files and images directly to a Work Item (not just in comments), with thumbnail preview for images. | Must |
 | **IT-10** | A user can drag-and-drop or paste an image directly into the description or a comment field. | Should |
 | **IT-11** | Attachments are versioned — replacing a file keeps prior versions accessible, not silently overwritten. | Could |
+| **IT-12** | A Work Item can render its own nested Board, scoped to its sub-tasks (reusing the existing one-level `parentId` hierarchy from IT-7/IT-8, not a second hierarchy) — a List/Board toggle next to the sub-tasks panel, columns sourced from the same Team's Workflow. Added August 17, 2026 alongside the Sprint/Initiative unification (see ARCHITECTURE.md's Phase 16 Build Log entry). | Should |
 
 #### User story — attachments
 As a Team Member: I want to attach a screenshot or log file directly to a Work Item, so that whoever picks it up has the evidence they need without me hunting down a Slack thread later.
@@ -165,11 +168,11 @@ As a Team Member: I want to attach a screenshot or log file directly to a Work I
 | :--- | :--- | :--- |
 | **BD-1** | Kanban board per Team, with configurable columns mapped to workflow statuses. | Must |
 | **BD-2** | Drag-and-drop Work Item cards between columns; status updates automatically. | Must |
-| **BD-3** | Scrum board with backlog view, sprint creation (name, start/end date, goal), and ability to move items in/out of a sprint — optional per Team. Teams that don't use sprints (Support, Sales, Marketing) never see sprint-related UI at all, per the display-label layer (ORG-8). | Must (for Teams that opt in) |
-| **BD-4** | Sprint start/complete actions; incomplete items roll over to the next sprint or backlog on close. | Must |
+| **BD-3** | ~~Scrum board with backlog view, sprint creation (name, start/end date, goal), and ability to move items in/out of a sprint — optional per Team.~~ — **overridden by direct user request, August 17, 2026** (Sprint/Initiative unification; see ARCHITECTURE.md's Phase 16 Build Log entry). A **Team-run Initiative** — an ordinary Initiative (§7.6/ORG-5) extended with an optional `teamId`, start/end dates, and a sprint goal — is now the time-boxing container, created from a Team's own Initiatives view/tab. Backlog view and drag-in/out of a Team-run Initiative work exactly as Sprint did. Teams that never create a Team-run Initiative see no sprint-style UI at all, per the display-label layer (ORG-8) — unchanged end-user behavior, new underlying model. | Must (for Teams that opt in) |
+| **BD-4** | Start/complete actions on a Team-run Initiative; incomplete items roll over to the next `planned` Team-run Initiative for that Team, or to the backlog, on close — same rollover invariant Sprint had (one `active` per Team, only `done`-category items stay assigned to a closed one). | Must |
 | **BD-5** | WIP limits per column (configurable, optional enforcement). | Should |
 | **BD-6** | Swimlanes (by assignee, epic, or priority). | Could |
-| **BD-7** | Backlog view supports drag-to-reorder for prioritization. | Must |
+| **BD-7** | Backlog view supports drag-to-reorder for prioritization — unchanged; the Backlog now reads/writes `WorkItem.teamInitiativeId` (renamed from the retired `WorkItem.sprintId`) instead of a separate `Sprint` document. | Must |
 
 ---
 
@@ -191,8 +194,8 @@ See §7.10 for the Org-level dashboard, which aggregates across Teams.
 
 | ID | Requirement | Priority |
 | :--- | :--- | :--- |
-| **RP-1** | Sprint burndown chart (remaining work vs. time), for Teams using sprints. | Must |
-| **RP-2** | Velocity chart across the last N sprints. | Should |
+| **RP-1** | Burndown chart (remaining work vs. time) for a Team-run Initiative (§7.6/ORG-5's unified Sprint/Initiative shape, August 17, 2026) — same chart, same computation, now reading `Initiative` documents filtered by `teamId`/`sprintStatus` instead of a separate `Sprint` collection. | Must |
+| **RP-2** | Velocity chart across the last N completed Team-run Initiatives for a Team. | Should |
 | **RP-3** | Cycle time / lead time per Work Item type. | Could |
 | **RP-4** | Team-level dashboard: open vs. closed Work Items, items by assignee, items by priority. | Must |
 | **RP-5** | Export report data to CSV. | Should |
@@ -208,7 +211,7 @@ Every Work Item needs a full, field-level history — not just a generic "activi
 | **CT-2** | Comment and attachment add/edit/delete events are logged in the same history feed. | Must |
 | **CT-3** | History is shown in a chronological feed on the Work Item detail view, readable without leaving the page. | Must |
 | **CT-4** | History entries are immutable — cannot be edited or deleted by any role, including Org Admin. | Must |
-| **CT-5** | Sprint/board-level events (item added to sprint, moved between columns, sprint started/closed) are logged against both the item and the sprint. | Should |
+| **CT-5** | Board/Team-run-Initiative-level events (item added, moved between columns, Initiative started/completed as a Sprint) are logged against both the item and the Team-run Initiative (`ChangeHistory.field: "teamInitiativeId"`, renamed from `"sprintId"` August 17, 2026 — same append-only mechanism, no new event type). | Should |
 | **CT-6** | Change history is retained for the lifetime of the account and included in data export (ties to RBAC and data-export requirements below). | Must |
 | **CT-7** | Org Admins can view an org-wide audit log (not just per-item), filterable by user, Team, and date range. | Should |
 
@@ -222,7 +225,7 @@ Every Work Item needs a full, field-level history — not just a generic "activi
 | **ORG-2** | An Organization contains one or more Teams. Org Admin can create, rename, deactivate, and reorder Teams. §4.2's list is a seed default. | Must |
 | **ORG-3** | Each Team has exactly one default Project/Board in v1. Multi-project-per-Team is deferred to v1.1. | Must |
 | **ORG-4** | All Teams share the same Work Item / Workflow / Custom Field / Change History engine. No Team-specific code path is needed to add a new Team type. | Must |
-| **ORG-5** | Initiative: any Work Item in any Team can optionally be tagged with a shared Initiative (a simple label, e.g. "Q4 Launch"). Initiatives are Org-level, creatable by any Team Admin or Org Admin, and are the mechanism for following something across Teams without a full roadmap tool. | Must |
+| **ORG-5** | Initiative: any Work Item in any Team can optionally be tagged with a shared Initiative (a simple label, e.g. "Q4 Launch"). Initiatives are Org-level, creatable by any Team Admin or Org Admin, and are the mechanism for following something across Teams without a full roadmap tool. **Unified with Sprint, August 17, 2026** — overridden by direct user request (see ARCHITECTURE.md's Phase 16 Build Log entry): an Initiative can *additionally* be "Team-run" — given a `teamId`, `startDate`/`endDate`, and a `sprintGoal`, it becomes a time-boxed container one Team plans work into (the role the now-retired `Sprint` model used to play) while remaining a fully valid cross-team tag at the same time. A Work Item may reference **two** Initiatives at once, independently: `initiativeId` (the cross-team tag it's part of, unchanged) and `teamInitiativeId` (renamed from `sprintId` — the Team-run Initiative it's currently planned into). | Must |
 | **ORG-6** | Cross-team linking: a Work Item in one Team can be directly linked to a Work Item in another Team (e.g., a Support Ticket linked to the Dev Task that caused it), using the same link-type mechanism as IT-2, extended across Team boundaries. | Must |
 | **ORG-7** | Status/priority normalization: each Team names its own statuses and priority labels freely (WF-1/WF-2), but every custom status must map to one of a small, fixed set of Org-level categories (e.g., To Do / In Progress / Done), and every Team's priority scale must map to a shared Org-level scale. This is what makes the Org dashboard's cross-team counts (§7.10) mean something instead of comparing unrelated scales. | Must |
 | **ORG-8** | Display-label layer: Team Admins set what things are called in their Team's UI — e.g., "Work Item" displays as "Task" for Dev, "Deal" for Sales, "Campaign Task" for Marketing, "Ticket" for Support (defaults in §4.2). Teams that don't use sprints never see sprint-related UI or terminology at all. This is a label mapping only — it does not change the underlying data model. | Must |
@@ -279,8 +282,8 @@ Every Work Item needs a full, field-level history — not just a generic "activi
 
 | ID | Requirement | Priority |
 | :--- | :--- | :--- |
-| **WT-1** | v1 ships two Work Item templates, usable by any Team: Task (general internal work) and Ticket (customer-facing, may optionally link a Customer — not required; a Ticket can stand on its own without linking to a Customer or any other module). Both get a default display label per §4.2, overridable per ORG-8. | Must |
-| **WT-2** | Team Admins choose which templates are enabled and add custom fields per WF-2 (QA's "Steps to Reproduce," Sales's "Deal Value," etc.) until dedicated templates ship. | Should |
+| **WT-1** | ~~v1 ships two Work Item templates, usable by any Team: Task (general internal work) and Ticket (customer-facing, may optionally link a Customer — not required).~~ — **overridden by direct user request, August 17, 2026** (see ARCHITECTURE.md's Phase 16 Build Log entry). The Work Item template list is now an Org-Admin-managed registry (`WorkItemTemplateDef`: `key`, `label`, `requiresCustomer`), not a fixed two-value list. v1 seeds it with the same two rows byte-for-byte — `task` (general internal work, `requiresCustomer: false`) and `ticket` (customer-facing, `requiresCustomer: true`, and even then a Customer link is optional at the Work Item level, never required to save) — so existing behavior is unchanged until an Org Admin adds, renames, or removes a template. Both get a default display label per §4.2, overridable per ORG-8. | Must |
+| **WT-2** | Team Admins choose which template a Team uses by default (`Team.primaryWorkItemType`, now validated against the live template registry rather than a fixed enum, selectable at Team-creation time too) and add custom fields per WF-2 (QA's "Steps to Reproduce," Sales's "Deal Value," etc.). Adding a wholly new template (e.g. "Deal") is itself Org-Admin configuration at `/settings/templates`, not engineering — realizing this requirement's original "until dedicated templates ship" phrasing rather than deferring it. | Should |
 | **WT-3** | Dedicated Deal/Opportunity and Campaign/Content templates with stage-specific boards — deferred to v1.1. | Won't (v1) |
 
 ---
@@ -365,13 +368,15 @@ The two pieces that connect the two journeys into one loop, rather than two para
 
 ---
 
-## 11. Module Governance
+## 11. Stage Track Governance (formerly "Module Governance")
+
+~~MG-1 through MG-3 as originally scoped to exactly two fixed Modules~~ — **overridden by direct user request, August 17, 2026** (see ARCHITECTURE.md's Phase 16 Build Log entry): Modules generalize into Stage Tracks, described below and in §6.
 
 | ID | Requirement | Priority |
 | :--- | :--- | :--- |
-| **MG-1** | Modules are additive and fully independent of each other and of any Team's own configuration. A Team can run entirely on the Core Platform without either Module ever touching it. | Must |
-| **MG-2** | Turning a Module on never changes an existing Team's workflow, custom fields, board, or data. It only adds the macro stage field to Customer and/or Initiative, plus the link type and timeline view in §10. | Must |
-| **MG-3** | The architecture doesn't hardcode "exactly two Modules." A future Module follows the same shape: one macro stage field on some Organization-level entity, reusing the existing change-history and per-Team workflow engine — no new subsystem required. | Should |
+| **MG-1** | Stage Tracks are additive and fully independent of each other and of any Team's own configuration. A Team can run entirely on the Core Platform without any Stage Track ever touching it. | Must |
+| **MG-2** | Turning a Stage Track on never changes an existing Team's workflow, custom fields, board, or data. It only adds the macro stage field to the entity type it targets (Customer, Initiative, Team, or Work Item), plus — for Customer/Initiative — the link type and timeline view in §10. | Must |
+| **MG-3** | The architecture doesn't hardcode "exactly two Modules" — realized literally as of this revision: v1 ships **four** Stage Tracks (`customer`, `initiative`, `team`, `work_item`), one per entity type, each with its own independently editable stage list (add/rename/reorder/remove a stage) and enabled flag, managed by Org Admin at `/settings/modules`. A future entity type follows the same shape: one more `StageTrack` row, reusing the existing change-history and per-Team workflow engine — no new subsystem required. | Should |
 
 ---
 
@@ -447,11 +452,10 @@ The two pieces that connect the two journeys into one loop, rather than two para
 | **Task** | The default Work Item template for internal work. |
 | **Ticket** | A Work Item template for customer-facing work; requires a linked Customer record. |
 | **Workflow** | The set of statuses and allowed transitions a Work Item template follows, configurable per Team. |
-| **Sprint** | A time-boxed iteration containing a subset of backlog Work Items — optional per Team. |
-| **Initiative** | A shared, Org-level tag that groups Work Items across Teams around one cross-team effort. |
+| **Initiative** | A shared, Org-level tag that groups Work Items across Teams around one cross-team effort — optionally also **Team-run**: given a `teamId`, start/end dates, and a sprint goal, the same Initiative becomes a time-boxed container one Team plans work into (the role formerly played by the separate **Sprint** concept, retired and folded into Initiative by direct user request, August 17, 2026 — see ARCHITECTURE.md's Phase 16 Build Log entry; a time-boxed iteration containing a subset of a Team's backlog Work Items is now just an Initiative with `teamId` set, not a distinct model). |
 | **Member** | An Org-level user account belonging to zero or more Teams, each with a role. |
 | **Guest** | The lowest-privilege role; grants access to specific Work Items or one Initiative rather than a whole Team. Uses the same login as any Member. |
 | **Customer** | A single, Org-level record for an external company or individual, referenced (not duplicated) by any Team that works with them. |
-| **Module** | An optional layer on the Core Platform adding a macro stage to an Organization-level entity. Toggleable org-wide; never alters any Team's own workflow. |
-| **Macro stage** | The short, shared, Org Admin-edited stage list on Customer or Initiative — visible across Teams, distinct from any Team's own local workflow statuses. |
-| **Local workflow** | A Team's own statuses and process for its Work Items — the mechanism defined in WF-1–WF-5, unaffected by any Module. |
+| **Stage Track** | An org-wide, Org-Admin-editable named list of stages targeting one entity type (Customer, Initiative, Team, or Work Item) — the generalized form of the former **Module** concept (retired and folded into this, August 17, 2026 — see §6/§11 and ARCHITECTURE.md's Phase 16 Build Log entry). Toggleable independently per entity type; never alters any Team's own workflow. |
+| **Macro stage** | The current value of an entity's Stage Track field — visible across Teams, distinct from any Team's own local workflow statuses. |
+| **Local workflow** | A Team's own statuses and process for its Work Items — the mechanism defined in WF-1–WF-5, unaffected by any Stage Track. |

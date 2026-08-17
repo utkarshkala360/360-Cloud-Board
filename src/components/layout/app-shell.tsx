@@ -32,7 +32,7 @@ export function AppShell({
         avatarUrl={avatarUrl}
       />
       <div className="flex flex-1 overflow-hidden">
-        <Sidebar orgRole={session?.user?.orgRole ?? null} />
+        <Sidebar />
         <main className="flex-1 overflow-y-auto p-6 lg:p-8">
           <div className="mx-auto max-w-6xl">{children}</div>
         </main>

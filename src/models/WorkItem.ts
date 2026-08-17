@@ -49,11 +49,17 @@ const WorkItemSchema = new Schema(
     // reference on the child, no denormalized list on Initiative).
     initiativeId: { type: Schema.Types.ObjectId, ref: "Initiative", default: null },
 
-    // BD-3: which Sprint this item is planned into, if any — null means
-    // "on the backlog." Only meaningful for a Team with sprintsEnabled, but
-    // not schema-restricted to one (same "generic engine" pattern as every
-    // other optional reference on this model — ORG-4).
-    sprintId: { type: Schema.Types.ObjectId, ref: "Sprint", default: null },
+    // BD-3: which Team-run Initiative (formerly Sprint) this item is
+    // planned into, if any — null means "on the backlog." Only meaningful
+    // for a Team with sprintsEnabled, but not schema-restricted to one (same
+    // "generic engine" pattern as every other optional reference on this
+    // model — ORG-4). Renamed from `sprintId` (`ref: "Sprint"`), Phase 16
+    // (Design 2, Sprint/Initiative unification) — same field semantics, now
+    // pointing at an `Initiative` document with `teamId` set. Independent
+    // of `initiativeId` below: a Work Item can reference two different
+    // `Initiative` docs at once (its Team-run Initiative, and its
+    // cross-team tag).
+    teamInitiativeId: { type: Schema.Types.ObjectId, ref: "Initiative", default: null },
 
     // Keyed by CustomFieldDef.key; values are loosely typed per fieldType.
     customFields: { type: Schema.Types.Mixed, default: {} },
@@ -89,6 +95,16 @@ const WorkItemSchema = new Schema(
     // layer, mirroring validateSubtaskParent's "no grandchildren" rule) —
     // a sub-task can't itself be an Epic.
     isEpic: { type: Boolean, default: false },
+
+    // Phase 16 (Design 1, StageTrack generalization): the org-wide macro-
+    // stage layer on a Work Item itself, distinct from `status` above (the
+    // per-Team Workflow-driven field, WF-1) — gives a real target to the
+    // Workflow.statuses[].stageNudge hook (XM-3), which always anticipated
+    // a Team status nudging a macro stage but never had a Work-Item-level
+    // field to nudge before this. null unless the "work_item" StageTrack is
+    // enabled and an Org Admin has set one. Editable only by Org Admin via
+    // PATCH /api/teams/[teamId]/work-items/[itemId]/macro-stage.
+    macroStage: { type: String, default: null },
   },
   { timestamps: true }
 );
@@ -98,7 +114,7 @@ WorkItemSchema.index({ teamId: 1, type: 1, order: 1 });
 WorkItemSchema.index({ customerId: 1 });
 WorkItemSchema.index({ organizationId: 1, initiativeId: 1 });
 WorkItemSchema.index({ parentId: 1 });
-WorkItemSchema.index({ teamId: 1, sprintId: 1 });
+WorkItemSchema.index({ teamId: 1, teamInitiativeId: 1 });
 
 export type WorkItemDoc = InferSchemaType<typeof WorkItemSchema> & {
   _id: mongoose.Types.ObjectId;

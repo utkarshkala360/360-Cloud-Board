@@ -35,7 +35,7 @@ const FIELD_LABEL: Record<FilterField, string> = {
   labels: "Labels",
   customerId: "Customer",
   initiativeId: "Initiative",
-  sprintId: "Sprint",
+  teamInitiativeId: "Sprint",
   dueDate: "Due date",
 };
 

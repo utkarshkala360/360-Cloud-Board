@@ -5,7 +5,7 @@ import { computeDashboard } from "@/lib/dashboard";
 import { computeCycleTime } from "@/lib/cycle-time";
 import { csvResponse } from "@/lib/csv";
 import { PRIORITY_LABEL, type Priority } from "@/lib/status-categories";
-import { labelForType } from "@/lib/work-item-templates";
+import { labelForType, getWorkItemTemplateDefs } from "@/lib/work-item-templates";
 import { connectDB } from "@/lib/mongodb";
 import { Initiative } from "@/models/Initiative";
 
@@ -45,9 +45,10 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  const [data, cycleTime] = await Promise.all([
+  const [data, cycleTime, templates] = await Promise.all([
     computeDashboard({ organizationId: member.organizationId, teamIds, initiativeId }),
     computeCycleTime({ teamIds, initiativeId }),
+    getWorkItemTemplateDefs(member.organizationId),
   ]);
 
   const teamLabel =
@@ -79,7 +80,7 @@ export async function GET(request: NextRequest) {
     [],
     ["Cycle & Lead Time"],
     ["Type", "Done Items", "Avg Lead Time (hours)", "Avg Cycle Time (hours)"],
-    ...cycleTime.map((c) => [labelForType(c.type), c.count, c.avgLeadTimeHours, c.avgCycleTimeHours]),
+    ...cycleTime.map((c) => [labelForType(c.type, templates), c.count, c.avgLeadTimeHours, c.avgCycleTimeHours]),
   ];
 
   const filename = `dashboard-${new Date().toISOString().slice(0, 10)}.csv`;

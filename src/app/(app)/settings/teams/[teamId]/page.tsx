@@ -8,7 +8,9 @@ import { requireTeamRole } from "@/lib/authz";
 import { connectDB } from "@/lib/mongodb";
 import { Team, type TeamDoc } from "@/models/Team";
 import { TeamMembership, type TeamRole } from "@/models/TeamMembership";
-import { labelForTeam } from "@/lib/work-item-templates";
+import { labelForTeam, getWorkItemTemplateDefs } from "@/lib/work-item-templates";
+import { getStageTrack } from "@/lib/stage-tracks";
+import { MacroStagePicker } from "@/components/shared/macro-stage-picker";
 
 type PopulatedMembership = {
   _id: unknown;
@@ -56,7 +58,11 @@ export default async function TeamMembersPage({
     );
   }
 
-  const typeLabel = labelForTeam(team);
+  const [templates, teamStageTrack] = await Promise.all([
+    getWorkItemTemplateDefs(authz.member.organizationId),
+    getStageTrack(authz.member.organizationId, "team"),
+  ]);
+  const typeLabel = labelForTeam(team, templates);
 
   return (
           <div className="space-y-6">
@@ -94,6 +100,16 @@ export default async function TeamMembersPage({
             access here by default, even without an explicit membership row (MB-2).
           </p>
         </div>
+
+        {teamStageTrack?.enabled && (
+          <MacroStagePicker
+            endpoint={`/api/teams/${teamId}/macro-stage`}
+            stages={teamStageTrack.stages}
+            isOrgAdmin={authz.member.orgRole === "org_admin"}
+            initialValue={team.macroStage ?? null}
+            label={teamStageTrack.name}
+          />
+        )}
 
         <div className="rounded-lg border border-border bg-panel p-5">
           <AddMemberForm teamId={String(team._id)} />

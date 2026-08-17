@@ -9,6 +9,11 @@ function isoDate(d: Date) {
   return d.toISOString().slice(0, 10);
 }
 
+// Phase 16 (Design 2, Sprint/Initiative unification): still "create a
+// Sprint" from the user's point of view — now a Team-run Initiative under
+// the hood (POST /api/initiatives with teamId set), the container the
+// former POST /api/teams/[teamId]/sprints route wrote to a since-deleted
+// Sprint model.
 export function SprintCreateForm({ teamId }: { teamId: string }) {
   const router = useRouter();
   const today = new Date();
@@ -25,10 +30,10 @@ export function SprintCreateForm({ teamId }: { teamId: string }) {
     e.preventDefault();
     setError(null);
     setIsSubmitting(true);
-    const res = await fetch(`/api/teams/${teamId}/sprints`, {
+    const res = await fetch(`/api/initiatives`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, goal, startDate, endDate }),
+      body: JSON.stringify({ name, teamId, sprintGoal: goal, startDate, endDate }),
     });
     setIsSubmitting(false);
     if (!res.ok) {

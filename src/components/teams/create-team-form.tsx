@@ -3,10 +3,17 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Plus } from "lucide-react";
+import { Select, SelectOption } from "@/components/ui/select";
 
-export function CreateTeamForm() {
+// Phase 16 (Design 3): a template picker at Team-creation time — previously
+// every Team was created as "task" and had to be switched afterward via the
+// Template column on this same page. `templates` comes from the parent
+// server component (live WorkItemTemplateDef registry), same "server
+// fetches, client renders" split TeamRow now uses.
+export function CreateTeamForm({ templates }: { templates: { key: string; label: string }[] }) {
   const router = useRouter();
   const [name, setName] = useState("");
+  const [primaryWorkItemType, setPrimaryWorkItemType] = useState(templates[0]?.key ?? "task");
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
@@ -17,7 +24,7 @@ export function CreateTeamForm() {
     const res = await fetch("/api/teams", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name }),
+      body: JSON.stringify({ name, primaryWorkItemType }),
     });
 
     if (!res.ok) {
@@ -42,6 +49,17 @@ export function CreateTeamForm() {
         />
         {error && <p className="mt-1.5 text-xs font-medium text-status-blocked">{error}</p>}
       </div>
+      <Select
+        value={primaryWorkItemType}
+        onValueChange={setPrimaryWorkItemType}
+        className="h-9 w-40 rounded-md border border-border bg-surface px-3 text-sm text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+      >
+        {templates.map((t) => (
+          <SelectOption key={t.key} value={t.key}>
+            {t.label}
+          </SelectOption>
+        ))}
+      </Select>
       <button
         type="submit"
         disabled={isPending}

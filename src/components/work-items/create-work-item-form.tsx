@@ -19,6 +19,12 @@ export function CreateWorkItemForm({
   teamName,
   type,
   typeLabel,
+  // Phase 16 (Design 3): generalizes the old `type === "ticket"` hardcode —
+  // the server-rendered parent looks this up from the live
+  // WorkItemTemplateDef registry (getTemplateDef(type, templates)
+  // .requiresCustomer) and hands it down, since this client component can't
+  // hit the registry itself.
+  requiresCustomer,
   statuses,
   fields,
   teamMembers,
@@ -31,6 +37,7 @@ export function CreateWorkItemForm({
   teamName: string;
   type: string;
   typeLabel: string;
+  requiresCustomer: boolean;
   statuses: { key: string; label: string; category: StatusCategory }[];
   fields: FieldDef[];
   teamMembers: { id: string; name: string }[];
@@ -44,7 +51,7 @@ export function CreateWorkItemForm({
 }) {
   const router = useRouter();
   const teamMemberIds = new Set(teamMembers.map((m) => m.id));
-  const isTicket = type === "ticket";
+  const isTicket = requiresCustomer;
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [status, setStatus] = useState(statuses[0]?.key ?? "");

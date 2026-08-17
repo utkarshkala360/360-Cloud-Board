@@ -5,7 +5,7 @@ import { Notification, type NotificationType } from "@/models/Notification";
 import { GuestGrant } from "@/models/GuestGrant";
 import { Team, type TeamDoc } from "@/models/Team";
 import { Member } from "@/models/Member";
-import { labelForTeam } from "@/lib/work-item-templates";
+import { labelForTeam, getWorkItemTemplateDefs } from "@/lib/work-item-templates";
 import type { WorkItemDoc } from "@/models/WorkItem";
 
 type Id = string | mongoose.Types.ObjectId;
@@ -169,15 +169,19 @@ export async function listNotificationsForMember(
   const teamIds = [...new Set(rows.map((r) => String(r.teamId)))];
   const actorIds = [...new Set(rows.map((r) => String(r.actorId)))];
   const [teams, actors] = await Promise.all([
-    Team.find({ _id: { $in: teamIds } }, "name displayLabel primaryWorkItemType").lean<TeamDoc[]>(),
+    Team.find({ _id: { $in: teamIds } }, "organizationId name displayLabel primaryWorkItemType").lean<TeamDoc[]>(),
     Member.find({ _id: { $in: actorIds } }, "name").lean<{ _id: mongoose.Types.ObjectId; name: string }[]>(),
   ]);
   const teamById = new Map(teams.map((t) => [String(t._id), t]));
   const actorNameById = new Map(actors.map((a) => [String(a._id), a.name]));
+  // v1 has exactly one Organization (ORG-1), so any Team in scope carries
+  // the same organizationId the template registry is keyed by — this file
+  // has no Member context of its own to source it from otherwise.
+  const templates = teams.length ? await getWorkItemTemplateDefs(teams[0].organizationId) : [];
 
   const notifications = rows.map((r) => {
     const team = teamById.get(String(r.teamId));
-    const label = team ? labelForTeam(team) : "Work Item";
+    const label = team ? labelForTeam(team, templates) : "Work Item";
     const actorName = actorNameById.get(String(r.actorId)) ?? "Someone";
     const title = r.workItemTitle;
 

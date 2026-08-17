@@ -1,10 +1,13 @@
 import { redirect } from "next/navigation";
 import { ForbiddenState } from "@/components/layout/forbidden-state";
-import { ModuleToggles } from "@/components/settings/module-toggles";
+import { StageTrackManager } from "@/components/settings/stage-track-manager";
 import { getCurrentMember } from "@/lib/get-current-member";
-import { connectDB } from "@/lib/mongodb";
-import { Organization } from "@/models/Organization";
+import { getStageTracks } from "@/lib/stage-tracks";
 
+// Design 1 (Phase 16): replaces the fixed two-Module toggle screen with a
+// generalized Stage Track manager — 4 rows (Customer/Initiative/Team/Work
+// Item), each independently enabled and editable, rather than exactly two
+// hardcoded Modules with fixed stage lists (MG-3, realized literally).
 export default async function ModulesSettingsPage() {
   const member = await getCurrentMember();
   if (!member) {
@@ -13,33 +16,32 @@ export default async function ModulesSettingsPage() {
 
   if (member.orgRole !== "org_admin") {
     return (
-              <ForbiddenState message="Turning Modules on or off org-wide is an Org Admin action (MG-1/MG-2). Ask your Org Admin for access." />
+      <ForbiddenState message="Turning Stage Tracks on or off org-wide, and editing their stages, is an Org Admin action (MG-1/MG-2). Ask your Org Admin for access." />
     );
   }
 
-  await connectDB();
-  const org = await Organization.findById(member.organizationId).lean<{
-    moduleJourneyEnabled: boolean;
-    moduleLifecycleEnabled: boolean;
-  }>();
+  const tracks = await getStageTracks(member.organizationId);
 
   return (
-          <div className="space-y-6">
-        <div>
-          <h1 className="font-heading text-2xl font-bold tracking-tight text-ink">Modules</h1>
-          <p className="mt-1 text-xs text-slate">
-            Optional, additive macro-stage layers on top of the Core Platform. Turning a Module on
-            never changes any Team&apos;s own workflow, custom fields, board, or data (MG-2) — it
-            only adds a stage field to Customer or Initiative records.
-          </p>
-        </div>
-
-        <div className="rounded-lg border border-border bg-panel p-5">
-          <ModuleToggles
-            initialJourneyEnabled={org?.moduleJourneyEnabled ?? false}
-            initialLifecycleEnabled={org?.moduleLifecycleEnabled ?? false}
-          />
-        </div>
+    <div className="space-y-6">
+      <div>
+        <h1 className="font-heading text-2xl font-bold tracking-tight text-ink">Modules</h1>
+        <p className="mt-1 text-xs text-slate">
+          Optional, additive macro-stage layers on top of the Core Platform — Stage Tracks. Turning
+          one on never changes any Team&apos;s own workflow, custom fields, board, or data (MG-2) —
+          it only adds an editable stage field to the entity it targets.
+        </p>
       </div>
+
+      <StageTrackManager
+        initialTracks={tracks.map((t) => ({
+          id: t.id,
+          entityType: t.entityType,
+          name: t.name,
+          enabled: t.enabled,
+          stages: t.stages,
+        }))}
+      />
+    </div>
   );
 }

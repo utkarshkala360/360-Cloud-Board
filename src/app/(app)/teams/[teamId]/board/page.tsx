@@ -13,10 +13,9 @@ import { WorkItem, type WorkItemDoc } from "@/models/WorkItem";
 import { Team, type TeamDoc } from "@/models/Team";
 import { Member } from "@/models/Member";
 import { Customer } from "@/models/Customer";
-import { Initiative } from "@/models/Initiative";
-import { Sprint } from "@/models/Sprint";
+import { Initiative, type InitiativeDoc } from "@/models/Initiative";
 import { SavedView } from "@/models/SavedView";
-import { labelForTeam } from "@/lib/work-item-templates";
+import { labelForTeam, getWorkItemTemplateDefs } from "@/lib/work-item-templates";
 import { PRIORITIES, PRIORITY_LABEL } from "@/lib/status-categories";
 import { decodeViewConfig, buildFilterQuery } from "@/lib/work-item-views";
 
@@ -62,8 +61,9 @@ export default async function BoardPage({
   // the KanbanBoard/BacklogList components below are unchanged from Phase 5
   // (Dev/Task); Support (Ticket) reuses them with zero new board code.
   const workItemType = team.primaryWorkItemType;
-  const typeLabel = labelForTeam(team);
-  const isTicket = workItemType === "ticket";
+  const templates = await getWorkItemTemplateDefs(authz.member.organizationId);
+  const typeLabel = labelForTeam(team, templates);
+  const isTicket = templates.find((t) => t.key === workItemType)?.requiresCustomer ?? workItemType === "ticket";
 
   const config = decodeViewConfig(view);
 
@@ -77,8 +77,12 @@ export default async function BoardPage({
       isTicket
         ? Customer.find({ organizationId: authz.member.organizationId }, "name").sort({ name: 1 }).lean()
         : Promise.resolve([]),
-      Initiative.find({ organizationId: authz.member.organizationId }, "name").sort({ name: 1 }).lean(),
-      team.sprintsEnabled ? Sprint.find({ teamId }).sort({ startDate: 1 }).lean() : Promise.resolve([]),
+      Initiative.find({ organizationId: authz.member.organizationId, teamId: null }, "name")
+        .sort({ name: 1 })
+        .lean(),
+      team.sprintsEnabled
+        ? Initiative.find({ teamId }).sort({ startDate: 1 }).lean<InitiativeDoc[]>()
+        : Promise.resolve([]),
       WorkItem.distinct("labels", { teamId, type: workItemType }) as Promise<string[]>,
       SavedView.find({
         teamId,
@@ -112,7 +116,7 @@ export default async function BoardPage({
     labels: labelOptions.filter(Boolean).map((l) => ({ value: l, label: l })),
     customerId: allCustomers.map((c) => ({ value: String(c._id), label: c.name as string })),
     initiativeId: initiatives.map((i) => ({ value: String(i._id), label: i.name as string })),
-    sprintId: sprints.map((s) => ({ value: String(s._id), label: s.name as string })),
+    teamInitiativeId: sprints.map((s) => ({ value: String(s._id), label: s.name as string })),
   };
 
   const boardItems: BoardItem[] = items.map((item) => ({
@@ -161,7 +165,7 @@ export default async function BoardPage({
             </Link>
             {team.sprintsEnabled && (
               <Link
-                href={`/teams/${teamId}/sprints`}
+                href={`/initiatives?team=${teamId}`}
                 className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border bg-panel px-3 text-xs font-semibold text-ink shadow-2xs transition-colors hover:bg-muted"
               >
                 <CalendarRange className="h-3.5 w-3.5" />

@@ -97,7 +97,7 @@ export function WorkItemsTable({
     const patch: Record<string, unknown> = {};
     if (bulkStatus) patch.status = bulkStatus;
     if (bulkAssignee) patch.assignee = bulkAssignee === UNASSIGNED ? null : bulkAssignee;
-    if (bulkSprint) patch.sprintId = bulkSprint === BACKLOG ? null : bulkSprint;
+    if (bulkSprint) patch.teamInitiativeId = bulkSprint === BACKLOG ? null : bulkSprint;
     if (Object.keys(patch).length === 0) return;
 
     setApplying(true);

@@ -13,10 +13,9 @@ import { WorkItem, type WorkItemDoc } from "@/models/WorkItem";
 import { Team, type TeamDoc } from "@/models/Team";
 import { Member } from "@/models/Member";
 import { Customer } from "@/models/Customer";
-import { Initiative } from "@/models/Initiative";
-import { Sprint } from "@/models/Sprint";
+import { Initiative, type InitiativeDoc } from "@/models/Initiative";
 import { SavedView } from "@/models/SavedView";
-import { labelForTeam } from "@/lib/work-item-templates";
+import { labelForTeam, getWorkItemTemplateDefs } from "@/lib/work-item-templates";
 import { fullDateTimeTitle } from "@/lib/format-date";
 import { PRIORITIES, PRIORITY_LABEL } from "@/lib/status-categories";
 import {
@@ -79,8 +78,9 @@ export default async function WorkItemsListPage({
   // hardcoded page constant — this is what let Support (Ticket) reuse this
   // exact page with zero new code (Phase 6 / ORG-4).
   const workItemType = team.primaryWorkItemType;
-  const typeLabel = labelForTeam(team);
-  const isTicket = workItemType === "ticket";
+  const templates = await getWorkItemTemplateDefs(authz.member.organizationId);
+  const typeLabel = labelForTeam(team, templates);
+  const isTicket = templates.find((t) => t.key === workItemType)?.requiresCustomer ?? workItemType === "ticket";
 
   const config = decodeViewConfig(view);
 
@@ -104,8 +104,12 @@ export default async function WorkItemsListPage({
     isTicket
       ? Customer.find({ organizationId: authz.member.organizationId }, "name").sort({ name: 1 }).lean()
       : Promise.resolve([]),
-    Initiative.find({ organizationId: authz.member.organizationId }, "name").sort({ name: 1 }).lean(),
-    team.sprintsEnabled ? Sprint.find({ teamId }).sort({ startDate: 1 }).lean() : Promise.resolve([]),
+    Initiative.find({ organizationId: authz.member.organizationId, teamId: null }, "name")
+      .sort({ name: 1 })
+      .lean(),
+    team.sprintsEnabled
+      ? Initiative.find({ teamId }).sort({ startDate: 1 }).lean<InitiativeDoc[]>()
+      : Promise.resolve([]),
     WorkItem.distinct("labels", { teamId, type: workItemType }) as Promise<string[]>,
     SavedView.find({
       teamId,
@@ -145,7 +149,7 @@ export default async function WorkItemsListPage({
     if (field === "assignee") return memberNames[value] ?? "Unknown";
     if (field === "customerId") return customerMap.get(value) ?? "Unknown";
     if (field === "initiativeId") return initiativeMap.get(value) ?? "Unknown";
-    if (field === "sprintId") return sprints.find((s) => String(s._id) === value)?.name ?? "Unknown";
+    if (field === "teamInitiativeId") return sprints.find((s) => String(s._id) === value)?.name ?? "Unknown";
     return value;
   }
 
@@ -166,7 +170,7 @@ export default async function WorkItemsListPage({
     labels: labelOptions.filter(Boolean).map((l) => ({ value: l, label: l })),
     customerId: customers.map((c) => ({ value: String(c._id), label: c.name as string })),
     initiativeId: initiatives.map((i) => ({ value: String(i._id), label: i.name as string })),
-    sprintId: sprints.map((s) => ({ value: String(s._id), label: s.name as string })),
+    teamInitiativeId: sprints.map((s) => ({ value: String(s._id), label: s.name as string })),
   };
 
   function toRow(item: (typeof sorted)[number]): WorkItemRow {
@@ -193,7 +197,7 @@ export default async function WorkItemsListPage({
 
   const statusOptions = fieldOptions.status;
   const assigneeOptions = fieldOptions.assignee;
-  const sprintOptions = team.sprintsEnabled ? fieldOptions.sprintId : null;
+  const sprintOptions = team.sprintsEnabled ? fieldOptions.teamInitiativeId : null;
 
   return (
 

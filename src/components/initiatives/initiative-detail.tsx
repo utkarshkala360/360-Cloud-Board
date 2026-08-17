@@ -3,7 +3,8 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Pencil, Check, X, Layers } from "lucide-react";
+import { Pencil, Check, X, Layers, Play, CheckCircle2, LineChart as LineChartIcon } from "lucide-react";
+import { toast } from "sonner";
 import { StatusPill } from "@/components/work-items/status-pill";
 import { PriorityBadge } from "@/components/work-items/priority-badge";
 import { GuestAccessPanel, type GuestGrantView } from "@/components/access/guest-access-panel";
@@ -11,10 +12,199 @@ import { OriginPanel, type OriginValue } from "@/components/shared/origin-panel"
 import { TimelineFeed } from "@/components/shared/timeline-feed";
 import { MemberHoverCard } from "@/components/ui/member-hover-card";
 import { Select, SelectOption } from "@/components/ui/select";
-import { LIFECYCLE_STAGES, lifecycleStageLabel } from "@/lib/module-stages";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { BoardView } from "@/components/work-items/board-view";
+import type { BoardItem } from "@/components/work-items/board-card";
+import type { BoardColumnDef } from "@/components/work-items/kanban-board";
+import { BurndownChart } from "@/components/sprints/burndown-chart";
+import { SprintItemMover, type MoverItem } from "@/components/sprints/sprint-item-mover";
+import type { BurndownPoint } from "@/lib/sprint-reports";
+import type { WorkflowTransition } from "@/lib/workflow";
+import { SPRINT_STATUS_LABEL, type SprintStatus } from "@/lib/sprint-status";
 import { fullDateTimeTitle } from "@/lib/format-date";
 import type { StatusCategory, Priority } from "@/lib/status-categories";
 import type { TimelineEntry } from "@/lib/timeline";
+
+type StageOption = { key: string; label: string };
+
+const SPRINT_STATUS_BADGE: Record<SprintStatus, string> = {
+  planned: "bg-muted text-slate",
+  active: "bg-status-in-progress-bg text-status-in-progress",
+  completed: "bg-status-done-bg text-status-done",
+};
+
+// Phase 16 (Design 2, Sprint/Initiative unification): a Team-run
+// Initiative's Sprint controls — status badge, goal/dates, start/complete
+// actions. Deliberately not a full reuse of the old SprintHeader (which
+// also owned name-editing) since this Initiative's name is already edited
+// by the h1 block above; this is additive, alongside it.
+function SprintStatusBar({
+  initiativeId,
+  status,
+  goal,
+  startDate,
+  endDate,
+  canManage,
+}: {
+  initiativeId: string;
+  status: SprintStatus;
+  goal: string;
+  startDate: string;
+  endDate: string;
+  canManage: boolean;
+}) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [editingGoal, setEditingGoal] = useState(false);
+  const [goalDraft, setGoalDraft] = useState(goal);
+  const [currentGoal, setCurrentGoal] = useState(goal);
+
+  async function run(action: "start" | "complete") {
+    setError(null);
+    setBusy(true);
+    const res = await fetch(`/api/initiatives/${initiativeId}/${action}`, { method: "POST" });
+    setBusy(false);
+    setConfirmOpen(false);
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      const message = body.error ?? "Something went wrong.";
+      setError(message);
+      toast.error(message);
+      return;
+    }
+    toast.success(action === "start" ? "Sprint started." : "Sprint completed.");
+    router.refresh();
+  }
+
+  // Same "only while planned" rule the Sprint's own PATCH always had (once
+  // started, the planned window is history, not a draft) — enforced again
+  // server-side regardless of what this button shows.
+  async function saveGoal() {
+    setError(null);
+    const res = await fetch(`/api/initiatives/${initiativeId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sprintGoal: goalDraft }),
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      setError(body.error ?? "Something went wrong.");
+      return;
+    }
+    setCurrentGoal(goalDraft);
+    setEditingGoal(false);
+    router.refresh();
+  }
+
+  return (
+    <div className="rounded-lg border border-border bg-panel p-4 shadow-xs">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${SPRINT_STATUS_BADGE[status]}`}>
+              {SPRINT_STATUS_LABEL[status]}
+            </span>
+            {!editingGoal && currentGoal && <span className="text-xs text-slate">{currentGoal}</span>}
+            {canManage && status === "planned" && !editingGoal && (
+              <button
+                type="button"
+                aria-label="Edit Sprint goal"
+                onClick={() => {
+                  setGoalDraft(currentGoal);
+                  setEditingGoal(true);
+                }}
+                className="rounded-md p-1 text-slate hover:bg-muted hover:text-ink"
+              >
+                <Pencil className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+          {editingGoal && (
+            <div className="mt-1.5 flex items-center gap-1.5">
+              <input
+                autoFocus
+                value={goalDraft}
+                onChange={(e) => setGoalDraft(e.target.value)}
+                placeholder="Sprint goal (optional)"
+                className="h-8 w-full max-w-sm rounded-md border border-border bg-surface px-2.5 text-xs text-ink placeholder:text-slate focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+              />
+              <button
+                type="button"
+                aria-label="Save goal"
+                onClick={saveGoal}
+                className="rounded-md p-1 text-status-done hover:bg-status-done-bg"
+              >
+                <Check className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                aria-label="Cancel"
+                onClick={() => setEditingGoal(false)}
+                className="rounded-md p-1 text-slate hover:bg-muted"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+          <p className="mt-1 text-[11px] text-slate">
+            <span title={fullDateTimeTitle(startDate)}>
+              {new Date(startDate).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}
+            </span>
+            {" – "}
+            <span title={fullDateTimeTitle(endDate)}>
+              {new Date(endDate).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}
+            </span>
+          </p>
+        </div>
+        {canManage && (
+          <div className="flex shrink-0 gap-2">
+            {status === "planned" && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => run("start")}
+                className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground shadow-xs hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <Play className="h-3.5 w-3.5" /> Start Sprint
+              </button>
+            )}
+            {status === "active" && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setConfirmOpen(true)}
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-panel px-3 text-xs font-semibold text-ink shadow-2xs hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" /> Complete Sprint
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+      {error && <p className="mt-2 text-xs font-medium text-status-blocked">{error}</p>}
+      <ConfirmDialog
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        title="Complete this Sprint?"
+        description="Incomplete items will roll over to the next Sprint or the backlog."
+        confirmLabel="Complete"
+        pending={busy}
+        onConfirm={() => run("complete")}
+      />
+    </div>
+  );
+}
+
+// Phase 16 (Design 1, StageTrack generalization): the live `initiative`
+// StageTrack's stage list, no longer a fixed LIFECYCLE_STAGES const array —
+// this client component receives it as a prop from its server-rendered
+// parent instead of importing it directly.
+function stageLabelFrom(stages: StageOption[], key: string | null): string {
+  if (!key) return "—";
+  return stages.find((s) => s.key === key)?.label ?? "—";
+}
 
 export type StageHistoryEntry = {
   id: string;
@@ -22,6 +212,28 @@ export type StageHistoryEntry = {
   newValue: string | null;
   memberName: string;
   createdAt: string;
+};
+
+// Phase 16 (Design 2, Sprint/Initiative unification): exported so the
+// server page loader (initiatives/[initiativeId]/page.tsx) can type the
+// object it builds without duplicating this shape.
+export type InitiativeSprintPanel = {
+  teamId: string;
+  status: SprintStatus;
+  goal: string;
+  startDate: string;
+  endDate: string;
+  canManage: boolean;
+  boardItems: BoardItem[];
+  columns: BoardColumnDef[];
+  transitions: WorkflowTransition[];
+  itemLabel: string;
+  burndown: { totalItems: number; points: BurndownPoint[] };
+  // BD-3's "move items in/out of a sprint" — the Board only shows items
+  // already assigned; this is how a backlog item gets pulled in (or sent
+  // back), same SprintItemMover the old Sprint detail page used.
+  initialSprintItems: MoverItem[];
+  initialBacklog: MoverItem[];
 };
 
 export type LinkedWorkItem = {
@@ -44,12 +256,14 @@ export function InitiativeDetail({
   hiddenCount = 0,
   initialGuestGrants = [],
   lifecycleModuleEnabled = false,
+  lifecycleStages = [],
   isOrgAdmin = false,
   initialLifecycleStage = null,
   stageHistory = [],
   initialOrigin = null,
   customers = [],
   timelineEntries = [],
+  sprint = null,
 }: {
   initiativeId: string;
   initialName: string;
@@ -59,12 +273,19 @@ export function InitiativeDetail({
   hiddenCount?: number;
   initialGuestGrants?: GuestGrantView[];
   lifecycleModuleEnabled?: boolean;
+  lifecycleStages?: StageOption[];
   isOrgAdmin?: boolean;
   initialLifecycleStage?: string | null;
   stageHistory?: StageHistoryEntry[];
   initialOrigin?: OriginValue | null;
   customers?: { id: string; name: string }[];
   timelineEntries?: TimelineEntry[];
+  // Phase 16 (Design 2, Sprint/Initiative unification): set only when this
+  // Initiative is Team-run (`teamId` set) — the second render mode the plan
+  // calls for, additive alongside every section above (a Team-run
+  // Initiative is still a fully valid Initiative). `null` for an ordinary
+  // cross-team tag renders exactly as this page always has.
+  sprint?: InitiativeSprintPanel | null;
 }) {
   const router = useRouter();
   const [name, setName] = useState(initialName);
@@ -185,6 +406,58 @@ export function InitiativeDetail({
           </p>
         )}
 
+        {sprint && (
+          <div className="space-y-4">
+            <SprintStatusBar
+              initiativeId={initiativeId}
+              status={sprint.status}
+              goal={sprint.goal}
+              startDate={sprint.startDate}
+              endDate={sprint.endDate}
+              canManage={sprint.canManage}
+            />
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_300px]">
+              <div className="min-w-0">
+                <BoardView
+                  teamId={sprint.teamId}
+                  itemHrefBase={`/teams/${sprint.teamId}/work-items`}
+                  columns={sprint.columns}
+                  transitions={sprint.transitions}
+                  initialItems={sprint.boardItems}
+                  canEdit={sprint.canManage && sprint.status !== "completed"}
+                  itemLabel={sprint.itemLabel}
+                />
+              </div>
+              <div className="space-y-4">
+                <div className="rounded-lg border border-border bg-panel p-4 shadow-xs">
+                  <div className="mb-3 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate">
+                    <LineChartIcon className="h-3.5 w-3.5" />
+                    Burndown
+                  </div>
+                  {sprint.status === "planned" ? (
+                    <p className="text-xs text-slate">Burndown appears once this Sprint starts.</p>
+                  ) : (
+                    <BurndownChart points={sprint.burndown.points} totalItems={sprint.burndown.totalItems} />
+                  )}
+                </div>
+                <div className="rounded-lg border border-border bg-panel p-4 shadow-xs">
+                  <div className="mb-3 text-[11px] font-semibold uppercase tracking-wider text-slate">
+                    Sprint Items
+                  </div>
+                  <SprintItemMover
+                    teamId={sprint.teamId}
+                    sprintId={initiativeId}
+                    itemHrefBase={`/teams/${sprint.teamId}/work-items`}
+                    initialSprintItems={sprint.initialSprintItems}
+                    initialBacklog={sprint.initialBacklog}
+                    disabled={!sprint.canManage || sprint.status === "completed"}
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
         <div className="rounded-lg border border-border bg-panel p-5 shadow-xs">
           <div className="mb-4 flex items-center justify-between">
             <div className="text-[11px] font-semibold uppercase tracking-wider text-slate">
@@ -260,7 +533,7 @@ export function InitiativeDetail({
                 placeholder="Not set"
                 className="h-8 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
               >
-                {LIFECYCLE_STAGES.map((s) => (
+                {lifecycleStages.map((s) => (
                   <SelectOption key={s.key} value={s.key}>
                     {s.label}
                   </SelectOption>
@@ -268,7 +541,7 @@ export function InitiativeDetail({
               </Select>
             ) : (
               <span className="inline-flex items-center rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
-                {lifecycleStageLabel(lifecycleStage)}
+                {stageLabelFrom(lifecycleStages, lifecycleStage)}
               </span>
             )}
             {stageHistory.length > 0 && (
@@ -279,7 +552,7 @@ export function InitiativeDetail({
                       <span className="font-medium text-ink">{h.memberName}</span>
                     </MemberHoverCard>{" "}
                     moved{" "}
-                    {lifecycleStageLabel(h.oldValue)} → {lifecycleStageLabel(h.newValue)} ·{" "}
+                    {stageLabelFrom(lifecycleStages, h.oldValue)} → {stageLabelFrom(lifecycleStages, h.newValue)} ·{" "}
                     <span title={fullDateTimeTitle(h.createdAt)}>
                       {new Date(h.createdAt).toLocaleDateString()}
                     </span>

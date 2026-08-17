@@ -3,7 +3,7 @@ import { getCurrentMember } from "@/lib/get-current-member";
 import { listMemberTeamsWithRoles } from "@/lib/teams";
 import { connectDB } from "@/lib/mongodb";
 import { WorkItem, type WorkItemDoc } from "@/models/WorkItem";
-import { labelForTeam } from "@/lib/work-item-templates";
+import { labelForTeam, getWorkItemTemplateDefs } from "@/lib/work-item-templates";
 
 function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -49,6 +49,8 @@ export async function GET(request: NextRequest) {
     .limit(20)
     .lean<Pick<WorkItemDoc, "_id" | "key" | "title" | "teamId">[]>();
 
+  const templates = await getWorkItemTemplateDefs(member.organizationId);
+
   return NextResponse.json({
     results: items.map((i) => {
       const team = teamById.get(String(i.teamId));
@@ -58,7 +60,7 @@ export async function GET(request: NextRequest) {
         title: i.title,
         teamId: String(i.teamId),
         teamName: team?.name ?? "",
-        typeLabel: team ? labelForTeam(team) : "Item",
+        typeLabel: team ? labelForTeam(team, templates) : "Item",
       };
     }),
   });

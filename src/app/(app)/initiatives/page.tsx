@@ -1,25 +1,233 @@
 import { redirect } from "next/navigation";
-import { Target } from "lucide-react";
+import Link from "next/link";
+import { Target, CalendarRange, ArrowUpRight, TrendingUp, Download } from "lucide-react";
 import { CreateInitiativeForm } from "@/components/initiatives/create-initiative-form";
 import { InitiativeRow } from "@/components/initiatives/initiative-row";
+import { InitiativesTeamFilter } from "@/components/initiatives/initiatives-team-filter";
+import { SprintCreateForm } from "@/components/sprints/sprint-create-form";
+import { VelocityChart } from "@/components/sprints/velocity-chart";
+import { SPRINT_STATUS_LABEL, type SprintStatus } from "@/lib/sprint-status";
+import { fullDateTimeTitle } from "@/lib/format-date";
 import { getCurrentMember } from "@/lib/get-current-member";
+import { listMemberTeamsWithRoles } from "@/lib/teams";
+import { resolveTeamRole } from "@/lib/authz";
+import { computeVelocity } from "@/lib/sprint-reports";
 import { connectDB } from "@/lib/mongodb";
 import { Initiative, type InitiativeDoc } from "@/models/Initiative";
 import { TeamMembership } from "@/models/TeamMembership";
+import { Team, type TeamDoc } from "@/models/Team";
 import { WorkItem } from "@/models/WorkItem";
 
+const STATUS_BADGE: Record<SprintStatus, string> = {
+  planned: "bg-muted text-slate",
+  active: "bg-status-in-progress-bg text-status-in-progress",
+  completed: "bg-status-done-bg text-status-done",
+};
+
 // ORG-5: an Initiative is Org-level, not owned by one Team — every
-// non-Guest role can view (Roles & Permissions Matrix); creating one is
-// gated at the API layer via requireAnyTeamAdmin (Team Admin or Org Admin).
-export default async function InitiativesPage() {
+// non-Guest role can view (Roles & Permissions Matrix); creating an
+// ordinary cross-team tag is gated at the API layer via requireAnyTeamAdmin.
+//
+// Phase 16 (Design 2, Sprint/Initiative unification): this page now also
+// covers Team-run Initiatives (the former teams/[teamId]/sprints/page.tsx),
+// switched via the `?team=` param and the InitiativesTeamFilter dropdown —
+// "gains a Team filter/tab so a Team's own time-boxed Initiatives are easy
+// to find and create from."
+export default async function InitiativesPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ team?: string }>;
+}) {
   const member = await getCurrentMember();
   if (!member) {
     redirect("/login");
   }
 
+  const { team: teamParam } = await searchParams;
+  const accessible = await listMemberTeamsWithRoles(member);
+  const accessibleTeams = accessible.map((a) => ({ id: String(a.team._id), name: a.team.name }));
+  const accessibleIds = new Set(accessibleTeams.map((t) => t.id));
+  const selectedTeamId = teamParam && accessibleIds.has(teamParam) ? teamParam : null;
+
   await connectDB();
+
+  if (selectedTeamId) {
+    const team = await Team.findById(selectedTeamId).lean<TeamDoc>();
+    if (!team) {
+      redirect("/initiatives");
+    }
+    const role = await resolveTeamRole(member, selectedTeamId);
+    const canManage = role === "member" || role === "admin";
+
+    if (!team!.sprintsEnabled) {
+      return (
+        <div className="space-y-6">
+          <div>
+            <h1 className="font-heading text-2xl font-bold tracking-tight text-ink">Initiatives</h1>
+            <p className="mt-1 text-xs text-slate">
+              A shared, Org-level tag grouping Work Items across every Team — and, for a Team that
+              opts in, that Team&apos;s own Sprint planning (ORG-5/BD-3).
+            </p>
+          </div>
+          <InitiativesTeamFilter teams={accessibleTeams} current={selectedTeamId} />
+          <div className="rounded-xl border border-border bg-panel p-8 text-center shadow-xs">
+            <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-muted text-slate">
+              <CalendarRange className="h-7 w-7" />
+            </div>
+            <h2 className="font-heading text-lg font-bold text-ink">Sprints aren&apos;t on for {team!.name}</h2>
+            <p className="mx-auto mt-2 max-w-md text-xs leading-relaxed text-slate">
+              Scrum mechanics are opt-in per Team (BD-3).{" "}
+              {role === "admin" ? (
+                <>
+                  A Team Admin can turn them on from{" "}
+                  <Link
+                    href={`/settings/teams/${selectedTeamId}/work-item-config`}
+                    className="font-medium text-primary hover:text-primary-hover"
+                  >
+                    Work Item Configuration
+                  </Link>
+                  .
+                </>
+              ) : (
+                "Ask a Team Admin to turn them on from Work Item Configuration."
+              )}
+            </p>
+          </div>
+        </div>
+      );
+    }
+
+    const [sprints, velocity] = await Promise.all([
+      Initiative.find({ teamId: selectedTeamId }).sort({ startDate: 1 }).lean<InitiativeDoc[]>(),
+      computeVelocity(selectedTeamId),
+    ]);
+
+    const active = sprints.filter((s) => s.sprintStatus === "active");
+    const planned = sprints.filter((s) => s.sprintStatus === "planned");
+    const completed = [...sprints.filter((s) => s.sprintStatus === "completed")].reverse();
+
+    return (
+      <div className="space-y-6">
+        <div>
+          <h1 className="font-heading text-2xl font-bold tracking-tight text-ink">Initiatives</h1>
+          <p className="mt-1 text-xs text-slate">
+            {team!.name}&apos;s own Sprints — Team-run Initiatives (BD-3/BD-4), time-boxed and owned
+            by this Team.
+          </p>
+        </div>
+
+        <InitiativesTeamFilter teams={accessibleTeams} current={selectedTeamId} />
+
+        {canManage && (
+          <div className="rounded-lg border border-border bg-panel p-5">
+            <h2 className="mb-3 font-heading text-sm font-semibold text-ink">Create a Sprint</h2>
+            <SprintCreateForm teamId={selectedTeamId} />
+          </div>
+        )}
+
+        {sprints.length === 0 ? (
+          <div className="rounded-xl border border-border bg-panel p-8 text-center shadow-xs">
+            <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+              <CalendarRange className="h-7 w-7" />
+            </div>
+            <h2 className="font-heading text-lg font-bold text-ink">No Sprints yet</h2>
+            <p className="mx-auto mt-2 max-w-md text-xs leading-relaxed text-slate">
+              {canManage
+                ? "Create the first Sprint above to start planning."
+                : "No Sprints have been created for this Team yet."}
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            {(active.length > 0 || planned.length > 0) && (
+              <div className="rounded-lg border border-border bg-panel p-5 shadow-xs">
+                <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-slate">
+                  Active &amp; Planned
+                </div>
+                <ul className="divide-y divide-border">
+                  {[...active, ...planned].map((s) => (
+                    <li key={String(s._id)} className="flex items-center justify-between gap-3 py-2.5">
+                      <div className="min-w-0">
+                        <Link
+                          href={`/initiatives/${s._id}`}
+                          className="flex items-center gap-1 truncate text-sm font-medium text-ink hover:text-primary"
+                        >
+                          {s.name}
+                          <ArrowUpRight className="h-3 w-3 shrink-0" />
+                        </Link>
+                        <span className="text-[11px] text-slate">
+                          <span title={fullDateTimeTitle(s.startDate!)}>
+                            {new Date(s.startDate!).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+                          </span>{" "}
+                          –{" "}
+                          <span title={fullDateTimeTitle(s.endDate!)}>
+                            {new Date(s.endDate!).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+                          </span>
+                          {s.sprintGoal ? ` · ${s.sprintGoal}` : ""}
+                        </span>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${STATUS_BADGE[s.sprintStatus as SprintStatus]}`}
+                      >
+                        {SPRINT_STATUS_LABEL[s.sprintStatus as SprintStatus]}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {completed.length > 0 && (
+              <div className="rounded-lg border border-border bg-panel p-5 shadow-xs">
+                <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-slate">
+                  Completed
+                </div>
+                <ul className="divide-y divide-border">
+                  {completed.map((s) => (
+                    <li key={String(s._id)} className="flex items-center justify-between gap-3 py-2.5">
+                      <Link
+                        href={`/initiatives/${s._id}`}
+                        className="flex items-center gap-1 truncate text-sm font-medium text-ink hover:text-primary"
+                      >
+                        {s.name}
+                        <ArrowUpRight className="h-3 w-3 shrink-0" />
+                      </Link>
+                      <span
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${STATUS_BADGE.completed}`}
+                      >
+                        {SPRINT_STATUS_LABEL.completed}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="rounded-lg border border-border bg-panel p-5 shadow-xs">
+          <div className="mb-4 flex items-center justify-between gap-1.5">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate">
+              <TrendingUp className="h-3.5 w-3.5" />
+              Velocity — last {velocity.length || "N"} Sprints
+            </div>
+            {velocity.length > 0 && (
+              <a
+                href={`/api/initiatives/velocity-export?teamId=${selectedTeamId}`}
+                className="flex items-center gap-1 text-[11px] font-medium text-slate hover:text-primary"
+                title="Export velocity as CSV"
+              >
+                <Download className="h-3 w-3" /> CSV
+              </a>
+            )}
+          </div>
+          <VelocityChart points={velocity} />
+        </div>
+      </div>
+    );
+  }
+
   const [initiatives, hasTeamAdmin, itemCounts] = await Promise.all([
-    Initiative.find({ organizationId: member.organizationId })
+    Initiative.find({ organizationId: member.organizationId, teamId: null })
       .sort({ name: 1 })
       .lean<InitiativeDoc[]>(),
     member.orgRole === "org_admin"
@@ -37,61 +245,64 @@ export default async function InitiativesPage() {
   );
 
   return (
-    
-      <div className="space-y-6">
-        <div>
-          <h1 className="font-heading text-2xl font-bold tracking-tight text-ink">Initiatives</h1>
-          <p className="mt-1 text-xs text-slate">
-            A shared, Org-level tag grouping Work Items across every Team around one cross-team
-            effort (ORG-5) — e.g. tagging a Dev Task and a Marketing Task both under &quot;Q4
-            Launch&quot; without a full roadmap tool.
-          </p>
-        </div>
+    <div className="space-y-6">
+      <div>
+        <h1 className="font-heading text-2xl font-bold tracking-tight text-ink">Initiatives</h1>
+        <p className="mt-1 text-xs text-slate">
+          A shared, Org-level tag grouping Work Items across every Team around one cross-team
+          effort (ORG-5) — e.g. tagging a Dev Task and a Marketing Task both under &quot;Q4
+          Launch&quot; without a full roadmap tool.
+        </p>
+      </div>
 
-        {canManage && (
-          <div className="rounded-lg border border-border bg-panel p-5">
-            <CreateInitiativeForm />
+      {accessibleTeams.length > 0 && (
+        <InitiativesTeamFilter teams={accessibleTeams} current="tags" />
+      )}
+
+      {canManage && (
+        <div className="rounded-lg border border-border bg-panel p-5">
+          <CreateInitiativeForm />
+        </div>
+      )}
+
+      <div className="rounded-lg border border-border bg-panel p-5">
+        {initiatives.length === 0 ? (
+          <div className="py-8 text-center">
+            <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-muted text-slate mb-3">
+              <Target className="h-5 w-5" />
+            </div>
+            <p className="text-xs text-slate">
+              {canManage
+                ? "No Initiatives yet. Create the first one above."
+                : "No Initiatives yet."}
+            </p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead>
+                <tr className="border-b border-border text-[11px] font-semibold uppercase tracking-wider text-slate">
+                  <th className="pb-2 pr-4 font-semibold">Name</th>
+                  <th className="pb-2 pr-4 font-semibold">Description</th>
+                  <th className="pb-2 pr-4 font-semibold">Linked Work Items</th>
+                  <th className="pb-2 pr-4 font-semibold">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {initiatives.map((initiative) => (
+                  <InitiativeRow
+                    key={String(initiative._id)}
+                    initiativeId={String(initiative._id)}
+                    name={initiative.name}
+                    description={initiative.description}
+                    itemCount={itemCountByInitiative.get(String(initiative._id)) ?? 0}
+                  />
+                ))}
+              </tbody>
+            </table>
           </div>
         )}
-
-        <div className="rounded-lg border border-border bg-panel p-5">
-          {initiatives.length === 0 ? (
-            <div className="py-8 text-center">
-              <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-muted text-slate mb-3">
-                <Target className="h-5 w-5" />
-              </div>
-              <p className="text-xs text-slate">
-                {canManage
-                  ? "No Initiatives yet. Create the first one above."
-                  : "No Initiatives yet."}
-              </p>
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead>
-                  <tr className="border-b border-border text-[11px] font-semibold uppercase tracking-wider text-slate">
-                    <th className="pb-2 pr-4 font-semibold">Name</th>
-                    <th className="pb-2 pr-4 font-semibold">Description</th>
-                    <th className="pb-2 pr-4 font-semibold">Linked Work Items</th>
-                    <th className="pb-2 pr-4 font-semibold">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {initiatives.map((initiative) => (
-                    <InitiativeRow
-                      key={String(initiative._id)}
-                      initiativeId={String(initiative._id)}
-                      name={initiative.name}
-                      description={initiative.description}
-                      itemCount={itemCountByInitiative.get(String(initiative._id)) ?? 0}
-                    />
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      </div>
+      </div>
+    </div>
   );
 }

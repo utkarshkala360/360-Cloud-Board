@@ -9,7 +9,7 @@ import { Team, type TeamDoc } from "@/models/Team";
 import { Initiative, type InitiativeDoc } from "@/models/Initiative";
 import { getEffectiveWorkflow } from "@/lib/workflow";
 import { resolveStatusMeta, StatusPill } from "@/components/work-items/status-pill";
-import { labelForTeam } from "@/lib/work-item-templates";
+import { labelForTeam, getWorkItemTemplateDefs } from "@/lib/work-item-templates";
 
 // MB-3: this is the only entry point a pure Guest has — everywhere else in
 // the app that lists Work Items by Team stays behind requireTeamRole and
@@ -49,6 +49,7 @@ export default async function GuestAccessPage() {
     ? await Team.find({ _id: { $in: teamIds } }, "name displayLabel primaryWorkItemType").lean<TeamDoc[]>()
     : [];
   const teamById = new Map(teams.map((t) => [String(t._id), t]));
+  const templates = await getWorkItemTemplateDefs(member.organizationId);
 
   const combos = new Map<string, { teamId: string; type: string }>();
   for (const item of allItems) combos.set(`${item.teamId}|${item.type}`, { teamId: String(item.teamId), type: item.type });
@@ -69,7 +70,7 @@ export default async function GuestAccessPage() {
       teamId: String(item.teamId),
       title: item.title,
       teamName: team?.name ?? "Unknown Team",
-      typeLabel: team ? labelForTeam(team) : "Work Item",
+      typeLabel: team ? labelForTeam(team, templates) : "Work Item",
       statusLabel: statusMeta?.label ?? item.status,
       statusCategory: statusMeta?.category ?? ("todo" as const),
     };
@@ -141,7 +142,7 @@ export default async function GuestAccessPage() {
             ))}
           </div>
         )}
-      </div>
+      </div>
   );
 }
 

@@ -1,25 +1,36 @@
 import mongoose, { Schema, type InferSchemaType, models, model } from "mongoose";
-import { WORK_ITEM_TEMPLATES } from "@/lib/work-item-templates";
 
 const TeamSchema = new Schema(
   {
     name: { type: String, required: true, trim: true },
     slug: { type: String, required: true, unique: true, trim: true, lowercase: true },
     active: { type: Boolean, required: true, default: true },
-    // Which of the two v1 templates (WT-1) this Team's Work Items page/board
+    // Which Work Item template (WT-1) this Team's Work Items page/board
     // query by default — the mechanism Phase 6 adds so a new Team (Support,
     // Ticket) is pure config, not a new page/component (ORG-4/Non-Negotiable #6).
+    // Was a fixed `enum: ["task","ticket"]`; changed to a plain trimmed
+    // string, Phase 16 (Design 3) — validated at the API layer
+    // (PATCH /api/teams/[teamId]) against the live WorkItemTemplateDef
+    // registry instead, so a new Org-Admin-added template needs no schema
+    // migration to become selectable.
     primaryWorkItemType: {
       type: String,
-      enum: WORK_ITEM_TEMPLATES,
       required: true,
+      trim: true,
+      lowercase: true,
       default: "task",
     },
     // ORG-8: what this Team calls a Work Item in its own UI (e.g. "Ticket"
     // for Support). Presentation only — never touches WorkItem.type or any
-    // API field name. null/absent means "use the template default"
-    // (TEMPLATE_LABEL[primaryWorkItemType]) — see labelForTeam().
+    // API field name. null/absent means "use the template default" — see
+    // labelForTeam() in src/lib/work-item-templates.ts.
     displayLabel: { type: String, trim: true, default: null },
+    // Phase 16 (Design 1, StageTrack generalization): the org-wide macro-
+    // stage layer on a Team itself, same shape as Customer.journeyStage/
+    // Initiative.lifecycleStage. null unless the "team" StageTrack is
+    // enabled and an Org Admin has set one. Editable only by Org Admin via
+    // PATCH /api/teams/[teamId]/macro-stage.
+    macroStage: { type: String, default: null },
     // BD-3: Scrum mechanics are opt-in per Team, off by default — a Team
     // that never turns this on never sees Sprint UI anywhere (Sprint
     // Planning page, the Sprint field on a Work Item, the nav link).

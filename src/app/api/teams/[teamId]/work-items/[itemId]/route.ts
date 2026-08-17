@@ -20,7 +20,6 @@ import { resolveStatusMeta } from "@/components/work-items/status-pill";
 import { PRIORITIES } from "@/lib/status-categories";
 import { Customer } from "@/models/Customer";
 import { Initiative } from "@/models/Initiative";
-import { Sprint } from "@/models/Sprint";
 import { WorkItem } from "@/models/WorkItem";
 import { validateSubtaskParent } from "@/lib/work-item-subtasks";
 import { validateOriginInput } from "@/lib/origin-links";
@@ -59,7 +58,7 @@ const patchSchema = z.object({
   customFields: z.record(z.string(), z.unknown()).optional(),
   customerId: z.string().nullable().optional(),
   initiativeId: z.string().nullable().optional(),
-  sprintId: z.string().nullable().optional(),
+  teamInitiativeId: z.string().nullable().optional(),
   // Board/Backlog drag-to-reorder rank (BD-2/BD-7). Deliberately not in the
   // diffWorkItemFields list below — it's display metadata, not a business
   // field, so a reorder doesn't spam the audit trail with rank-change noise.
@@ -189,16 +188,16 @@ export async function PATCH(
     item.initiativeId = data.initiativeId || null;
   }
 
-  if (data.sprintId !== undefined) {
-    if (data.sprintId) {
-      if (!mongoose.isValidObjectId(data.sprintId)) {
+  if (data.teamInitiativeId !== undefined) {
+    if (data.teamInitiativeId) {
+      if (!mongoose.isValidObjectId(data.teamInitiativeId)) {
         return NextResponse.json(
           { error: "That Sprint doesn't exist." },
           { status: 400 }
         );
       }
-      const sprint = await Sprint.findOne({ _id: data.sprintId, teamId }).lean<{
-        status: string;
+      const sprint = await Initiative.findOne({ _id: data.teamInitiativeId, teamId }).lean<{
+        sprintStatus: string;
       }>();
       if (!sprint) {
         return NextResponse.json(
@@ -206,14 +205,14 @@ export async function PATCH(
           { status: 400 }
         );
       }
-      if (sprint.status === "completed") {
+      if (sprint.sprintStatus === "completed") {
         return NextResponse.json(
           { error: "Can't move an item into a completed Sprint." },
           { status: 400 }
         );
       }
     }
-    item.sprintId = data.sprintId || null;
+    item.teamInitiativeId = data.teamInitiativeId || null;
   }
 
   if (data.dueDate !== undefined) {
@@ -334,7 +333,7 @@ export async function PATCH(
       "dueDate",
       "customerId",
       "initiativeId",
-      "sprintId",
+      "teamInitiativeId",
       "originatedFromKind",
       "originatedFromId",
       "isEpic",

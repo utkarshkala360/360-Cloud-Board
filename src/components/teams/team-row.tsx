@@ -4,21 +4,28 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Check, X, Pencil, ArrowUpRight } from "lucide-react";
-import { WORK_ITEM_TEMPLATES, TEMPLATE_LABEL } from "@/lib/work-item-templates";
 import { Select, SelectOption } from "@/components/ui/select";
 
+// WT-1/WT-2 (Phase 16, Design 3): the template list is now a live,
+// Org-Admin-managed registry (WorkItemTemplateDef), not a fixed const array
+// — this client component can no longer import it directly (the lib is now
+// server-only), so its parent (settings/teams/page.tsx) fetches it once and
+// passes it down as a prop, same "server fetches, client renders" split
+// every other registry-backed picker in this app already uses.
 export function TeamRow({
   teamId,
   name,
   slug,
   active,
   primaryWorkItemType,
+  templates,
 }: {
   teamId: string;
   name: string;
   slug: string;
   active: boolean;
   primaryWorkItemType: string;
+  templates: { key: string; label: string }[];
 }) {
   const router = useRouter();
   const [editing, setEditing] = useState(false);
@@ -98,9 +105,9 @@ export function TeamRow({
           onValueChange={(v) => patch({ primaryWorkItemType: v })}
           className="h-8 rounded-md border border-border bg-surface px-2 text-xs text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary disabled:cursor-not-allowed disabled:opacity-60"
         >
-          {WORK_ITEM_TEMPLATES.map((t) => (
-            <SelectOption key={t} value={t}>
-              {TEMPLATE_LABEL[t]}
+          {templates.map((t) => (
+            <SelectOption key={t.key} value={t.key}>
+              {t.label}
             </SelectOption>
           ))}
         </Select>

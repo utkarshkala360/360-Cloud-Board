@@ -10,12 +10,8 @@ import {
   Target,
   Building2,
   Settings,
-  Users2,
   KeyRound,
-  Blocks,
-  ScrollText
 } from "lucide-react";
-import type { OrgRole } from "@/models/Member";
 import { Logo, LogoMark } from "./logo";
 
 interface NavItem {
@@ -26,27 +22,26 @@ interface NavItem {
   comingSoon?: string;
 }
 
-function buildNavItems(orgRole: OrgRole | null): NavItem[] {
-  const items: NavItem[] = [
+// Design 4 (Phase 16): "My Teams", "Modules", and "Audit Log" are no longer
+// separate top-level rows — they're tabs inside the shared /settings shell
+// (src/app/(app)/settings/layout.tsx, src/components/settings/settings-tabs.tsx).
+// "Settings & RBAC" is renamed "Settings" and — deliberately — no longer
+// gated on orgRole here, since My Teams (reachable by every Member) now
+// lives behind this same row. The actual admin-only boundary is enforced
+// server-side per-tab/per-page (Non-Negotiable #1), not by hiding this row.
+function buildNavItems(): NavItem[] {
+  return [
     { name: "Org Dashboard", href: "/dashboard", icon: LayoutDashboard },
-    { name: "My Teams", href: "/my-teams", icon: Users2 },
     { name: "Work Items", href: "/work-items", icon: CheckSquare },
-    { name: "Boards & Sprints", href: "/boards", icon: Columns3 },
+    { name: "Boards", href: "/boards", icon: Columns3 },
     { name: "Initiatives", href: "/initiatives", icon: Target },
     { name: "Customers", href: "/customers", icon: Building2 },
     // MB-3: every Member — including one who is only ever a Guest, with no
     // Team role anywhere — needs a way in, since Team-scoped nav items are
     // otherwise entirely blocked for them (Non-Negotiable #9).
     { name: "Guest Access", href: "/guest-access", icon: KeyRound },
+    { name: "Settings", href: "/settings", icon: Settings },
   ];
-
-  if (orgRole === "org_admin") {
-    items.push({ name: "Settings & RBAC", href: "/settings/teams", icon: Settings });
-    items.push({ name: "Modules", href: "/settings/modules", icon: Blocks });
-    items.push({ name: "Audit Log", href: "/settings/audit-log", icon: ScrollText });
-  }
-
-  return items;
 }
 
 // Collapses to a fixed icon rail and expands on hover. The rail's layout
@@ -66,8 +61,8 @@ const EXPANDED_WIDTH = "w-64";
 const FADE = "transition-opacity duration-200 ease-in-out";
 const MORPH = "transition-all duration-200 ease-in-out";
 
-export function Sidebar({ orgRole = null }: { orgRole?: OrgRole | null }) {
-  const navItems = buildNavItems(orgRole);
+export function Sidebar() {
+  const navItems = buildNavItems();
   const pathname = usePathname();
   const [expanded, setExpanded] = useState(false);
 

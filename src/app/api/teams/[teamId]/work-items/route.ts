@@ -7,10 +7,10 @@ import { WorkItem } from "@/models/WorkItem";
 import { Team } from "@/models/Team";
 import { Customer } from "@/models/Customer";
 import { Initiative } from "@/models/Initiative";
-import { Sprint } from "@/models/Sprint";
 import { getEffectiveWorkflow, isValidStatus } from "@/lib/workflow";
 import { getFieldDefs, validateCustomFieldValues } from "@/lib/custom-fields";
 import { PRIORITIES } from "@/lib/status-categories";
+import { getTemplateDef, getWorkItemTemplateDefs } from "@/lib/work-item-templates";
 import { nextCreateOrder } from "@/lib/ordering";
 import { nextWorkItemSeq, formatWorkItemKey } from "@/lib/work-item-key";
 import { validateSubtaskParent } from "@/lib/work-item-subtasks";
@@ -46,7 +46,7 @@ const createSchema = z.object({
   customFields: z.record(z.string(), z.unknown()).optional(),
   customerId: z.string().nullable().optional(),
   initiativeId: z.string().nullable().optional(),
-  sprintId: z.string().nullable().optional(),
+  teamInitiativeId: z.string().nullable().optional(),
   parentId: z.string().nullable().optional(),
 });
 
@@ -99,12 +99,18 @@ export async function POST(
     dueDate = parsedDate;
   }
 
-  // WT-1: linking a Customer to a Ticket is optional — a Ticket (or any
-  // Work Item) can stand on its own, without linking to a Customer or any
-  // other module. When a customerId IS given, it's still validated at the
-  // API boundary (schema stays generic for every type, ORG-4).
+  // WT-1: linking a Customer is optional even for a template with
+  // requiresCustomer (Phase 16, Design 3) — a Work Item can always stand on
+  // its own without linking to a Customer or any other module. When a
+  // customerId IS given, it's still validated at the API boundary (schema
+  // stays generic for every type, ORG-4). `requiresCustomer` is looked up
+  // against the live WorkItemTemplateDef registry instead of a hardcoded
+  // `type === "ticket"` check — any Org-Admin-added template gets the same
+  // treatment with zero new code.
+  const templates = await getWorkItemTemplateDefs(authz.member.organizationId);
+  const requiresCustomer = getTemplateDef(data.type, templates)?.requiresCustomer ?? false;
   let customerId: string | null = null;
-  if (data.type === "ticket" && data.customerId) {
+  if (requiresCustomer && data.customerId) {
     if (!mongoose.isValidObjectId(data.customerId)) {
       return NextResponse.json({ error: "That Customer doesn't exist." }, { status: 400 });
     }
@@ -138,22 +144,26 @@ export async function POST(
     initiativeId = data.initiativeId;
   }
 
-  // BD-3: optional Sprint assignment at creation — validated at the API
-  // boundary the same way customerId/initiativeId are (ORG-4). A Sprint
-  // that already closed isn't a valid target for new work.
-  let sprintId: string | null = null;
-  if (data.sprintId) {
-    if (!mongoose.isValidObjectId(data.sprintId)) {
+  // BD-3: optional Team-run-Initiative (formerly Sprint) assignment at
+  // creation — validated at the API boundary the same way
+  // customerId/initiativeId are (ORG-4). A closed one isn't a valid target
+  // for new work. Phase 16 (Design 2): queries Initiative{teamId,...}
+  // instead of the deleted Sprint model.
+  let teamInitiativeId: string | null = null;
+  if (data.teamInitiativeId) {
+    if (!mongoose.isValidObjectId(data.teamInitiativeId)) {
       return NextResponse.json({ error: "That Sprint doesn't exist." }, { status: 400 });
     }
-    const sprint = await Sprint.findOne({ _id: data.sprintId, teamId }).lean<{ status: string }>();
+    const sprint = await Initiative.findOne({ _id: data.teamInitiativeId, teamId }).lean<{
+      sprintStatus: string;
+    }>();
     if (!sprint) {
       return NextResponse.json({ error: "That Sprint doesn't exist." }, { status: 400 });
     }
-    if (sprint.status === "completed") {
+    if (sprint.sprintStatus === "completed") {
       return NextResponse.json({ error: "Can't assign a new item to a completed Sprint." }, { status: 400 });
     }
-    sprintId = data.sprintId;
+    teamInitiativeId = data.teamInitiativeId;
   }
 
   // Sub-tasks: optional, validated the same way customerId/initiativeId are
@@ -191,7 +201,7 @@ export async function POST(
     customFields,
     customerId,
     initiativeId,
-    sprintId,
+    teamInitiativeId,
     parentId,
     order: nextCreateOrder(existingOrders.map((o) => o.order)),
   });

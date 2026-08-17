@@ -3,7 +3,7 @@ import Link from "next/link";
 import { ClipboardList, ArrowUpRight, Users2 } from "lucide-react";
 import { getCurrentMember } from "@/lib/get-current-member";
 import { listMemberTeamsWithRoles } from "@/lib/teams";
-import { labelForTeam } from "@/lib/work-item-templates";
+import { labelForTeam, getWorkItemTemplateDefs } from "@/lib/work-item-templates";
 
 export default async function WorkItemsLandingPage() {
   const member = await getCurrentMember();
@@ -11,7 +11,10 @@ export default async function WorkItemsLandingPage() {
     redirect("/login");
   }
 
-  const entries = await listMemberTeamsWithRoles(member);
+  const [entries, templates] = await Promise.all([
+    listMemberTeamsWithRoles(member),
+    getWorkItemTemplateDefs(member.organizationId),
+  ]);
 
   return (
     
@@ -54,7 +57,7 @@ export default async function WorkItemsLandingPage() {
                     href={`/teams/${team._id}/work-items`}
                     className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:text-primary-hover"
                   >
-                    View {labelForTeam(team)}s
+                    View {labelForTeam(team, templates)}s
                     <ArrowUpRight className="h-3 w-3" />
                   </Link>
                 </li>
@@ -62,6 +65,6 @@ export default async function WorkItemsLandingPage() {
             </ul>
           )}
         </div>
-      </div>
+      </div>
   );
 }

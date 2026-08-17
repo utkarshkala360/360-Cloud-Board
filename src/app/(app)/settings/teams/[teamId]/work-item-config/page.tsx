@@ -11,8 +11,8 @@ import { getEffectiveWorkflow } from "@/lib/workflow";
 import { getFieldDefs } from "@/lib/custom-fields";
 import { connectDB } from "@/lib/mongodb";
 import { Team, type TeamDoc } from "@/models/Team";
-import { Organization } from "@/models/Organization";
-import { labelForTeam, labelForType } from "@/lib/work-item-templates";
+import { labelForTeam, labelForType, getWorkItemTemplateDefs } from "@/lib/work-item-templates";
+import { getStageTracks } from "@/lib/stage-tracks";
 
 export default async function WorkItemConfigPage({
   params,
@@ -50,16 +50,16 @@ export default async function WorkItemConfigPage({
   }
 
   const workItemType = team.primaryWorkItemType;
-  const typeLabel = labelForTeam(team);
 
-  const [workflow, fieldDefs, org] = await Promise.all([
+  const [workflow, fieldDefs, stageTracks, templates] = await Promise.all([
     getEffectiveWorkflow(teamId, workItemType),
     getFieldDefs(teamId, workItemType),
-    Organization.findById(authz.member.organizationId).lean<{
-      moduleJourneyEnabled: boolean;
-      moduleLifecycleEnabled: boolean;
-    }>(),
+    getStageTracks(authz.member.organizationId),
+    getWorkItemTemplateDefs(authz.member.organizationId),
   ]);
+  const typeLabel = labelForTeam(team, templates);
+  const journeyTrack = stageTracks.find((t) => t.entityType === "customer");
+  const lifecycleTrack = stageTracks.find((t) => t.entityType === "initiative");
 
   return (
     
@@ -90,7 +90,7 @@ export default async function WorkItemConfigPage({
           <DisplayLabelEditor
             teamId={teamId}
             initialLabel={team.displayLabel ?? null}
-            defaultLabel={labelForType(workItemType)}
+            defaultLabel={labelForType(workItemType, templates)}
           />
         </div>
 
@@ -111,8 +111,10 @@ export default async function WorkItemConfigPage({
             type={workItemType}
             initialStatuses={workflow.statuses}
             initialTransitions={workflow.transitions}
-            journeyModuleEnabled={org?.moduleJourneyEnabled ?? false}
-            lifecycleModuleEnabled={org?.moduleLifecycleEnabled ?? false}
+            journeyModuleEnabled={journeyTrack?.enabled ?? false}
+            lifecycleModuleEnabled={lifecycleTrack?.enabled ?? false}
+            journeyStages={journeyTrack?.stages ?? []}
+            lifecycleStages={lifecycleTrack?.stages ?? []}
           />
         </div>
 

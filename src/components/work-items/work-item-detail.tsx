@@ -33,6 +33,8 @@ import {
   type LinkedItem,
 } from "@/components/work-items/work-item-links-panel";
 import { OriginPanel, type OriginValue } from "@/components/shared/origin-panel";
+import { MacroStagePicker } from "@/components/shared/macro-stage-picker";
+import type { StageDef } from "@/lib/stage-track-types";
 import {
   AttachmentsPanel,
   type AttachmentView,
@@ -85,9 +87,13 @@ type WorkItemProps = {
   customFields: Record<string, unknown>;
   customerId: string | null;
   initiativeId: string | null;
-  sprintId: string | null;
+  // Renamed from `sprintId` (`ref: "Sprint"`), Phase 16 (Design 2,
+  // Sprint/Initiative unification) — same field, now pointing at a
+  // Team-run `Initiative`.
+  teamInitiativeId: string | null;
   parentId: string | null;
   isEpic: boolean;
+  macroStage: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -99,10 +105,14 @@ export function WorkItemDetail({
   teamId,
   teamName,
   typeLabel,
+  requiresCustomer,
   canEdit,
   canComment = canEdit,
   isGuest = false,
   canManageGuests = false,
+  isOrgAdmin = false,
+  workItemStageTrackEnabled = false,
+  workItemStages = [],
   currentMemberId,
   workItem: initialWorkItem,
   statuses,
@@ -128,10 +138,21 @@ export function WorkItemDetail({
   teamId: string;
   teamName: string;
   typeLabel: string;
+  // Phase 16 (Design 3): generalizes the old `item.type === "ticket"`
+  // hardcode — the server-rendered parent looks this up from the live
+  // WorkItemTemplateDef registry and hands it down.
+  requiresCustomer: boolean;
   canEdit: boolean;
   canComment?: boolean;
   isGuest?: boolean;
   canManageGuests?: boolean;
+  // Phase 16 (Design 1, StageTrack generalization): WorkItem.macroStage is
+  // Org-Admin-only, same floor CJ-1/PL-1 already set for Customer/
+  // Initiative — gated by both the live "work_item" StageTrack's `enabled`
+  // flag (CJ-5/PL-5's "invisible when off" precedent) and isOrgAdmin.
+  isOrgAdmin?: boolean;
+  workItemStageTrackEnabled?: boolean;
+  workItemStages?: StageDef[];
   currentMemberId: string;
   workItem: WorkItemProps;
   statuses: StatusOption[];
@@ -323,7 +344,7 @@ export function WorkItemDetail({
     category: "todo" as StatusCategory,
   };
 
-  const isTicket = item.type === "ticket";
+  const isTicket = requiresCustomer;
   const customerName = item.customerId
     ? (customers.find((c) => c.id === item.customerId)?.name ?? null)
     : null;
@@ -538,6 +559,15 @@ export function WorkItemDetail({
           />
         )}
 
+        {!isGuest && workItemStageTrackEnabled && (
+          <MacroStagePicker
+            endpoint={`/api/teams/${teamId}/work-items/${item.id}/macro-stage`}
+            stages={workItemStages}
+            isOrgAdmin={isOrgAdmin}
+            initialValue={item.macroStage}
+          />
+        )}
+
         {/* Capped one level deep (validateSubtaskParent) — a sub-task can't
             have sub-tasks of its own, so this only renders for a top-level
             item. */}
@@ -549,6 +579,7 @@ export function WorkItemDetail({
             itemCustomerId={item.customerId}
             typeLabel={typeLabel}
             statuses={statuses}
+            transitions={transitions}
             canEdit={canEdit}
             initialSubtasks={initialSubtasks}
             isEpic={item.isEpic}
@@ -816,9 +847,9 @@ export function WorkItemDetail({
                 </div>
                 {canEdit ? (
                   <Select
-                    value={item.sprintId ?? "__backlog__"}
+                    value={item.teamInitiativeId ?? "__backlog__"}
                     onValueChange={(v) =>
-                      patchItem({ sprintId: v === "__backlog__" ? null : v })
+                      patchItem({ teamInitiativeId: v === "__backlog__" ? null : v })
                     }
                     className={inputClass}
                   >
@@ -828,20 +859,20 @@ export function WorkItemDetail({
                         key={s.id}
                         value={s.id}
                         disabled={
-                          s.status === "completed" && s.id !== item.sprintId
+                          s.status === "completed" && s.id !== item.teamInitiativeId
                         }
                       >
                         {s.name} ({s.status})
                       </SelectOption>
                     ))}
                   </Select>
-                ) : item.sprintId ? (
+                ) : item.teamInitiativeId ? (
                   <Link
-                    href={`/teams/${teamId}/sprints/${item.sprintId}`}
+                    href={`/initiatives/${item.teamInitiativeId}`}
                     className="text-primary hover:text-primary-hover inline-flex items-center gap-1 text-xs font-medium"
                   >
                     <CalendarRange className="h-3 w-3" />
-                    {sprints.find((s) => s.id === item.sprintId)?.name ?? "—"}
+                    {sprints.find((s) => s.id === item.teamInitiativeId)?.name ?? "—"}
                   </Link>
                 ) : (
                   <p className="text-slate text-xs">Backlog</p>

@@ -45,7 +45,7 @@ export function SprintItemMover({
     const res = await fetch(`/api/teams/${teamId}/work-items/${item.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sprintId: target === "sprint" ? sprintId : null }),
+      body: JSON.stringify({ teamInitiativeId: target === "sprint" ? sprintId : null }),
     });
     setBusyId(null);
     if (!res.ok) {

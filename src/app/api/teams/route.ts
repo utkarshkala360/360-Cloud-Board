@@ -5,6 +5,7 @@ import { getCurrentMember } from "@/lib/get-current-member";
 import { uniqueSlugFor } from "@/lib/teams";
 import { connectDB } from "@/lib/mongodb";
 import { Team } from "@/models/Team";
+import { getWorkItemTemplateDefs } from "@/lib/work-item-templates";
 
 export async function GET() {
   const member = await getCurrentMember();
@@ -22,6 +23,11 @@ export async function GET() {
 
 const createTeamSchema = z.object({
   name: z.string().trim().min(2, "Name must be at least 2 characters.").max(60),
+  // Phase 16 (Design 3): a Team-creation-time template picker — previously
+  // every Team was created as "task" and had to be switched afterward via
+  // PATCH. Optional here (defaults to "task" exactly as before) so this
+  // stays a purely additive change.
+  primaryWorkItemType: z.string().trim().toLowerCase().min(1).max(40).optional(),
 });
 
 export async function POST(request: NextRequest) {
@@ -44,11 +50,21 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Invalid team name." }, { status: 400 });
   }
 
+  let primaryWorkItemType = "task";
+  if (parsed.data.primaryWorkItemType !== undefined) {
+    const templates = await getWorkItemTemplateDefs(authz.member.organizationId);
+    if (!templates.some((t) => t.key === parsed.data.primaryWorkItemType)) {
+      return NextResponse.json({ error: "That Work Item template doesn't exist." }, { status: 400 });
+    }
+    primaryWorkItemType = parsed.data.primaryWorkItemType;
+  }
+
   await connectDB();
   const team = await Team.create({
     name: parsed.data.name,
     slug,
     active: true,
+    primaryWorkItemType,
     organizationId: authz.member.organizationId,
     createdBy: authz.member._id,
   });

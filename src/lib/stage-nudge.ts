@@ -1,9 +1,8 @@
 import "server-only";
 import { connectDB } from "@/lib/mongodb";
-import { Organization } from "@/models/Organization";
 import { Customer } from "@/models/Customer";
 import { Initiative } from "@/models/Initiative";
-import { journeyStageLabel, lifecycleStageLabel } from "@/lib/module-stages";
+import { getStageTrack, stageLabel } from "@/lib/stage-tracks";
 import type { WorkflowStatus } from "@/lib/workflow";
 
 export type StageNudgeSuggestion = {
@@ -39,10 +38,8 @@ export async function computeStageNudgeSuggestion(params: {
 
   if (nudge.entity === "journeyStage") {
     if (!params.customerId) return null;
-    const org = await Organization.findById(params.organizationId).lean<{
-      moduleJourneyEnabled: boolean;
-    }>();
-    if (!org?.moduleJourneyEnabled) return null;
+    const track = await getStageTrack(params.organizationId, "customer");
+    if (!track?.enabled) return null;
     const customer = await Customer.findOne(
       { _id: params.customerId, organizationId: params.organizationId },
       "name journeyStage"
@@ -53,17 +50,15 @@ export async function computeStageNudgeSuggestion(params: {
       targetId: params.customerId,
       targetLabel: customer.name,
       targetHref: `/customers/${params.customerId}`,
-      currentStageLabel: journeyStageLabel(customer.journeyStage),
+      currentStageLabel: stageLabel(track, customer.journeyStage),
       suggestedStage: nudge.stage,
-      suggestedStageLabel: journeyStageLabel(nudge.stage),
+      suggestedStageLabel: stageLabel(track, nudge.stage),
     };
   }
 
   if (!params.initiativeId) return null;
-  const org = await Organization.findById(params.organizationId).lean<{
-    moduleLifecycleEnabled: boolean;
-  }>();
-  if (!org?.moduleLifecycleEnabled) return null;
+  const track = await getStageTrack(params.organizationId, "initiative");
+  if (!track?.enabled) return null;
   const initiative = await Initiative.findOne(
     { _id: params.initiativeId, organizationId: params.organizationId },
     "name lifecycleStage"
@@ -74,8 +69,8 @@ export async function computeStageNudgeSuggestion(params: {
     targetId: params.initiativeId,
     targetLabel: initiative.name,
     targetHref: `/initiatives/${params.initiativeId}`,
-    currentStageLabel: lifecycleStageLabel(initiative.lifecycleStage),
+    currentStageLabel: stageLabel(track, initiative.lifecycleStage),
     suggestedStage: nudge.stage,
-    suggestedStageLabel: lifecycleStageLabel(nudge.stage),
+    suggestedStageLabel: stageLabel(track, nudge.stage),
   };
 }

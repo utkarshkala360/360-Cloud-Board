@@ -18,7 +18,7 @@ import { Initiative } from "@/models/Initiative";
 import { Customer } from "@/models/Customer";
 import { WorkItem } from "@/models/WorkItem";
 import { DashboardView } from "@/models/DashboardView";
-import { labelForTeam } from "@/lib/work-item-templates";
+import { labelForTeam, getWorkItemTemplateDefs } from "@/lib/work-item-templates";
 
 // A Team's own dashboard — genuinely separate from the Org Dashboard
 // (/dashboard), not just that page's Team filter narrowed to one Team: its
@@ -63,7 +63,10 @@ export default async function TeamDashboardPage({
   const defaultWidgets = defaultTeamWidgetInstances();
   const activeWidgets = decodeDashboardViewConfig(dvParam).widgets;
 
-  const initiatives = await Initiative.find({ organizationId: authz.member.organizationId }, "name")
+  const initiatives = await Initiative.find(
+    { organizationId: authz.member.organizationId, teamId: null },
+    "name"
+  )
     .sort({ name: 1 })
     .lean();
   const initiativeIds = new Set(initiatives.map((i) => String(i._id)));
@@ -127,7 +130,8 @@ export default async function TeamDashboardPage({
   };
 
   const hasSprintWidgets = activeWidgets.some((w) => w.kind === "burndown" || w.kind === "velocity");
-  const typeLabel = labelForTeam(team);
+  const templates = await getWorkItemTemplateDefs(authz.member.organizationId);
+  const typeLabel = labelForTeam(team, templates);
 
   return (
     <div className="space-y-6">
@@ -179,7 +183,14 @@ export default async function TeamDashboardPage({
               widgets only.
             </p>
           )}
-          <WidgetGrid widgets={activeWidgets} items={items} labelCtx={labelCtx} cycleTime={cycleTime} scope={scope} />
+          <WidgetGrid
+            widgets={activeWidgets}
+            items={items}
+            labelCtx={labelCtx}
+            cycleTime={cycleTime}
+            scope={scope}
+            templates={templates}
+          />
         </>
       )}
     </div>

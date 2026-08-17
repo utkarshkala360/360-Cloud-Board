@@ -1,5 +1,4 @@
 import mongoose, { Schema, type InferSchemaType, models, model } from "mongoose";
-import { JOURNEY_STAGE_KEYS } from "@/lib/module-stages";
 
 // CU-1: a single, Org-level record — Sales, CS, and Support all reference the
 // same Customer rather than creating separate copies. Deliberately no
@@ -22,11 +21,14 @@ const CustomerSchema = new Schema(
     name: { type: String, required: true, trim: true },
     contacts: { type: [ContactSchema], default: [] },
     // CJ-1 (Module A, Phase 10): null unless Org Admin has both turned the
-    // Module on org-wide (Organization.moduleJourneyEnabled) and set a stage
-    // on this Customer — CJ-5 requires the record stay a flat CU-1 entity
-    // with no macro stage when the Module is off, which "null by default,
-    // never auto-populated" gives for free.
-    journeyStage: { type: String, enum: JOURNEY_STAGE_KEYS, default: null },
+    // `customer` StageTrack on org-wide and set a stage on this Customer —
+    // CJ-5 requires the record stay a flat CU-1 entity with no macro stage
+    // when the track is off, which "null by default, never auto-populated"
+    // gives for free. Was a fixed `enum: JOURNEY_STAGE_KEYS`; changed to a
+    // plain string, Phase 16 (Design 1, StageTrack generalization) —
+    // validated at the API layer (PATCH /api/customers/[customerId]/journey-stage)
+    // against the live `customer` StageTrack instead.
+    journeyStage: { type: String, default: null },
     createdBy: { type: Schema.Types.ObjectId, ref: "Member", required: true },
   },
   { timestamps: true }

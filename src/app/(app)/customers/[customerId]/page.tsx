@@ -10,12 +10,11 @@ import { TeamMembership } from "@/models/TeamMembership";
 import { WorkItem, type WorkItemDoc } from "@/models/WorkItem";
 import { Team } from "@/models/Team";
 import { GuestGrant } from "@/models/GuestGrant";
-import { Organization } from "@/models/Organization";
 import { ChangeHistory, type ChangeHistoryDoc } from "@/models/ChangeHistory";
 import { Member } from "@/models/Member";
 import { getEffectiveWorkflow } from "@/lib/workflow";
 import { resolveStatusMeta } from "@/components/work-items/status-pill";
-import { journeyStageLabel } from "@/lib/module-stages";
+import { getStageTrack, stageLabel } from "@/lib/stage-tracks";
 import { sortTimeline, type TimelineEntry } from "@/lib/timeline";
 
 export default async function CustomerDetailPage({
@@ -37,12 +36,12 @@ export default async function CustomerDetailPage({
   }
 
   await connectDB();
-  const [customer, hasTeamAdmin, org] = await Promise.all([
+  const [customer, hasTeamAdmin, journeyTrack] = await Promise.all([
     Customer.findOne({ _id: customerId, organizationId: member.organizationId }).lean<CustomerDoc>(),
     member.orgRole === "org_admin"
       ? Promise.resolve(true)
       : TeamMembership.exists({ memberId: member._id, role: "admin" }),
-    Organization.findById(member.organizationId).lean<{ moduleJourneyEnabled: boolean }>(),
+    getStageTrack(member.organizationId, "customer"),
   ]);
 
   if (!customer) {
@@ -106,7 +105,7 @@ export default async function CustomerDetailPage({
     };
   });
 
-  const journeyModuleEnabled = org?.moduleJourneyEnabled ?? false;
+  const journeyModuleEnabled = journeyTrack?.enabled ?? false;
   let stageHistory: StageHistoryEntry[] = [];
   if (journeyModuleEnabled) {
     const rows = await ChangeHistory.find({ customerId, field: "journeyStage" })
@@ -157,8 +156,8 @@ export default async function CustomerDetailPage({
         createdAt: h.createdAt,
         kind: "stage_change",
         memberName: h.memberName,
-        oldLabel: journeyStageLabel(h.oldValue),
-        newLabel: journeyStageLabel(h.newValue),
+        oldLabel: stageLabel(journeyTrack, h.oldValue),
+        newLabel: stageLabel(journeyTrack, h.newValue),
       });
     }
   }
@@ -227,6 +226,7 @@ export default async function CustomerDetailPage({
         linkedTickets={linkedTickets}
         hiddenCount={hiddenCount}
         journeyModuleEnabled={journeyModuleEnabled}
+        journeyStages={journeyTrack?.stages ?? []}
         isOrgAdmin={member.orgRole === "org_admin"}
         initialJourneyStage={customer.journeyStage ?? null}
         stageHistory={stageHistory}

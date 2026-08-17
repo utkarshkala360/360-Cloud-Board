@@ -14,6 +14,7 @@ import { CycleTimeTable } from "@/components/dashboard/cycle-time-table";
 import { WidgetShell } from "@/components/dashboard/widget-shell";
 import { BurndownChart } from "@/components/sprints/burndown-chart";
 import { VelocityChart } from "@/components/sprints/velocity-chart";
+import type { TemplateDefLite } from "@/lib/work-item-templates";
 
 export type TeamOption = { id: string; name: string; sprintsEnabled: boolean };
 
@@ -43,12 +44,14 @@ export async function WidgetGrid({
   labelCtx,
   cycleTime,
   scope,
+  templates,
 }: {
   widgets: WidgetInstance[];
   items: ScopedWorkItem[];
   labelCtx: BreakdownLabelContext;
   cycleTime: CycleTimeStat[];
   scope: WidgetGridScope;
+  templates: TemplateDefLite[];
 }) {
   if (widgets.length === 0) {
     return (
@@ -65,7 +68,7 @@ export async function WidgetGrid({
   }
 
   const rendered = await Promise.all(
-    widgets.map((w) => renderWidget(w, { items, labelCtx, cycleTime, scope }))
+    widgets.map((w) => renderWidget(w, { items, labelCtx, cycleTime, scope, templates }))
   );
 
   return <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">{rendered}</div>;
@@ -78,6 +81,7 @@ async function renderWidget(
     labelCtx: BreakdownLabelContext;
     cycleTime: CycleTimeStat[];
     scope: WidgetGridScope;
+    templates: TemplateDefLite[];
   }
 ) {
   switch (instance.kind) {
@@ -104,7 +108,7 @@ async function renderWidget(
     case "cycle_time":
       return (
         <WidgetShell key={instance.id} title={instance.title ?? WIDGET_META.cycle_time.label}>
-          <CycleTimeTable stats={ctx.cycleTime} />
+          <CycleTimeTable stats={ctx.cycleTime} templates={ctx.templates} />
         </WidgetShell>
       );
     case "burndown":

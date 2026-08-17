@@ -6,6 +6,7 @@ import { TeamRow } from "@/components/teams/team-row";
 import { getCurrentMember } from "@/lib/get-current-member";
 import { connectDB } from "@/lib/mongodb";
 import { Team, type TeamDoc } from "@/models/Team";
+import { getWorkItemTemplateDefs } from "@/lib/work-item-templates";
 
 export default async function TeamsSettingsPage() {
   const member = await getCurrentMember();
@@ -16,14 +17,15 @@ export default async function TeamsSettingsPage() {
   if (member.orgRole !== "org_admin") {
     return (
       
-        <ForbiddenState message="Creating, renaming, and deactivating Teams is an Org Admin action (ORG-2). Ask your Org Admin for access." />
+        <ForbiddenState message="Creating, renaming, and deactivating Teams is an Org Admin action (ORG-2). Ask your Org Admin for access." />
     );
   }
 
   await connectDB();
-  const teams = await Team.find({ organizationId: member.organizationId })
-    .sort({ name: 1 })
-    .lean<TeamDoc[]>();
+  const [teams, templates] = await Promise.all([
+    Team.find({ organizationId: member.organizationId }).sort({ name: 1 }).lean<TeamDoc[]>(),
+    getWorkItemTemplateDefs(member.organizationId),
+  ]);
 
   return (
     
@@ -39,7 +41,7 @@ export default async function TeamsSettingsPage() {
         </div>
 
         <div className="rounded-lg border border-border bg-panel p-5">
-          <CreateTeamForm />
+          <CreateTeamForm templates={templates} />
         </div>
 
         <div className="rounded-lg border border-border bg-panel p-5">
@@ -73,6 +75,7 @@ export default async function TeamsSettingsPage() {
                       slug={team.slug}
                       active={team.active}
                       primaryWorkItemType={team.primaryWorkItemType}
+                      templates={templates}
                     />
                   ))}
                 </tbody>
@@ -80,6 +83,6 @@ export default async function TeamsSettingsPage() {
             </div>
           )}
         </div>
-      </div>
+      </div>
   );
 }

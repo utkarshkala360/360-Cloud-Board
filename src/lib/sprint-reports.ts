@@ -1,7 +1,7 @@
 import "server-only";
 import { connectDB } from "@/lib/mongodb";
 import { WorkItem } from "@/models/WorkItem";
-import { Sprint, type SprintDoc } from "@/models/Sprint";
+import { Initiative, type InitiativeDoc } from "@/models/Initiative";
 import { ChangeHistory } from "@/models/ChangeHistory";
 import { getEffectiveWorkflow } from "@/lib/workflow";
 import { resolveStatusMeta } from "@/components/work-items/status-pill";
@@ -31,25 +31,27 @@ function eachDay(start: Date, end: Date): Date[] {
 }
 
 /**
- * RP-1: remaining work vs. time for a Sprint, reconstructed from the
- * append-only `ChangeHistory` audit trail (CT-1) — no separate daily
- * snapshot mechanism exists or is needed. "Remaining" is item COUNT, not
- * story points — every Team has items, not every Team has a points field
- * (WF-2 is optional per Team), so count is the one unit guaranteed to exist
- * everywhere (ORG-4).
+ * Phase 16 (Design 2, Sprint/Initiative unification): same function, same
+ * signature/behavior as before, now taking a Team-run `Initiative` doc
+ * (`teamId` set) instead of a `Sprint` doc — every caller already passes
+ * whatever `getActiveSprint()` returns, so no call site needed to change.
  *
- * Scope decision, stated plainly: this counts the Sprint's CURRENT item
+ * RP-1: remaining work vs. time, reconstructed from the append-only
+ * `ChangeHistory` audit trail (CT-1) — no separate daily snapshot mechanism
+ * exists or is needed. "Remaining" is item COUNT, not story points — every
+ * Team has items, not every Team has a points field (WF-2 is optional per
+ * Team), so count is the one unit guaranteed to exist everywhere (ORG-4).
+ *
+ * Scope decision, stated plainly: this counts the Initiative's CURRENT item
  * membership and replays only their status history — an item manually
- * pulled out of the Sprint mid-flight (not via the Complete-Sprint
- * rollover, which IS reflected since those items keep the closed Sprint's
- * id) drops out of the whole reconstruction, not just from the day it left.
- * A fully event-sourced burndown would need to replay `sprintId` history
- * too; deferred as disproportionate for a v1 chart.
+ * pulled out mid-flight (not via the Complete-Sprint rollover, which IS
+ * reflected since those items keep the closed Initiative's id) drops out of
+ * the whole reconstruction, not just from the day it left.
  */
-export async function computeBurndown(sprint: SprintDoc): Promise<BurndownReport> {
+export async function computeBurndown(sprint: InitiativeDoc): Promise<BurndownReport> {
   await connectDB();
   const items = await WorkItem.find(
-    { teamId: sprint.teamId, sprintId: sprint._id },
+    { teamId: sprint.teamId, teamInitiativeId: sprint._id },
     "type status createdAt"
   ).lean<{ _id: unknown; type: string; status: string; createdAt: Date }[]>();
 
@@ -97,8 +99,8 @@ export async function computeBurndown(sprint: SprintDoc): Promise<BurndownReport
   }
 
   const now = new Date();
-  const rangeEnd = sprint.endDate < now ? sprint.endDate : now;
-  const days = eachDay(sprint.startDate, rangeEnd);
+  const rangeEnd = sprint.endDate && sprint.endDate < now ? sprint.endDate : now;
+  const days = eachDay(sprint.startDate ?? sprint.createdAt, rangeEnd);
   const totalItems = items.length;
 
   const points: BurndownPoint[] = days.map((day, index) => {
@@ -115,26 +117,31 @@ export async function computeBurndown(sprint: SprintDoc): Promise<BurndownReport
 export type VelocityPoint = { sprintId: string; sprintName: string; completedAt: string; count: number };
 
 /**
- * RP-2: last N completed Sprints for a Team. After Complete-Sprint rollover
- * (src/lib/sprints.ts), only the items that were actually DONE remain
- * assigned to a closed Sprint — every incomplete item was moved off — so
- * velocity is a plain count query, not a point-in-time snapshot. Filtered
- * by category === "done" again here defensively (e.g. an item re-tagged
- * into a closed Sprint after the fact shouldn't inflate the number).
+ * RP-2: last N completed Team-run Initiatives for a Team. After
+ * Complete-Sprint rollover (src/lib/sprints.ts), only the items that were
+ * actually DONE remain assigned to a closed one — every incomplete item was
+ * moved off — so velocity is a plain count query, not a point-in-time
+ * snapshot. Filtered by category === "done" again here defensively (e.g.
+ * an item re-tagged into a closed Initiative after the fact shouldn't
+ * inflate the number). `sprintId` in the returned shape is kept as the
+ * field name (not renamed to `initiativeId`) — VelocityChart and every
+ * existing consumer already key off it, and it's still "the identifying id
+ * of the Sprint-like thing this point represents," which is exactly what
+ * it is here too.
  */
 export async function computeVelocity(teamId: string, limit = 6): Promise<VelocityPoint[]> {
   await connectDB();
-  const sprints = await Sprint.find({ teamId, status: "completed" })
+  const sprints = await Initiative.find({ teamId, sprintStatus: "completed" })
     .sort({ updatedAt: -1 })
     .limit(limit)
-    .lean<SprintDoc[]>();
+    .lean<InitiativeDoc[]>();
 
   if (sprints.length === 0) return [];
 
   const results = await Promise.all(
     sprints.map(async (sprint) => {
       const items = await WorkItem.find(
-        { teamId, sprintId: sprint._id },
+        { teamId, teamInitiativeId: sprint._id },
         "type status"
       ).lean<{ type: string; status: string }[]>();
 

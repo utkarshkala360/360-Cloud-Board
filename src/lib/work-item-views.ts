@@ -17,7 +17,7 @@ export const FILTERABLE_FIELDS = [
   "labels",
   "customerId",
   "initiativeId",
-  "sprintId",
+  "teamInitiativeId",
   "dueDate",
 ] as const;
 export type FilterField = (typeof FILTERABLE_FIELDS)[number];
@@ -30,7 +30,7 @@ export const MULTI_SELECT_FIELDS: FilterField[] = [
   "labels",
   "customerId",
   "initiativeId",
-  "sprintId",
+  "teamInitiativeId",
 ];
 
 export type MultiSelectOperator = "is_any_of" | "is_none_of";
@@ -62,7 +62,7 @@ export const GROUPABLE_FIELDS = [
   "assignee",
   "customerId",
   "initiativeId",
-  "sprintId",
+  "teamInitiativeId",
 ] as const;
 export type GroupByField = (typeof GROUPABLE_FIELDS)[number];
 

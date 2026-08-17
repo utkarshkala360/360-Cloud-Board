@@ -5,11 +5,10 @@ import { requireOrgAdmin } from "@/lib/authz";
 import { recordCustomerStageChange } from "@/lib/work-item-history";
 import { connectDB } from "@/lib/mongodb";
 import { Customer } from "@/models/Customer";
-import { Organization } from "@/models/Organization";
-import { JOURNEY_STAGE_KEYS } from "@/lib/module-stages";
+import { getStageTrack } from "@/lib/stage-tracks";
 
 const patchSchema = z.object({
-  journeyStage: z.enum(JOURNEY_STAGE_KEYS as [string, ...string[]]).nullable(),
+  journeyStage: z.string().trim().min(1).max(40).nullable(),
 });
 
 // CJ-1: "editable only by Org Admin" — a stricter floor than the rest of
@@ -40,14 +39,15 @@ export async function PATCH(
   }
 
   await connectDB();
-  const org = await Organization.findById(authz.member.organizationId).lean<{
-    moduleJourneyEnabled: boolean;
-  }>();
-  if (!org?.moduleJourneyEnabled) {
+  const track = await getStageTrack(authz.member.organizationId, "customer");
+  if (!track?.enabled) {
     return NextResponse.json(
-      { error: "Module A (Customer Journey) is not enabled for this Organization." },
+      { error: "The Customer Journey Stage Track is not enabled for this Organization." },
       { status: 400 }
     );
+  }
+  if (parsed.data.journeyStage !== null && !track.stages.some((s) => s.key === parsed.data.journeyStage)) {
+    return NextResponse.json({ error: "Not a valid stage for this Stage Track." }, { status: 400 });
   }
 
   const customer = await Customer.findOne({
