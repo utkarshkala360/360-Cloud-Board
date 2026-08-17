@@ -1,6 +1,6 @@
 "use client";
 
-import { useRouter, usePathname } from "next/navigation";
+import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { Select, SelectOption } from "@/components/ui/select";
 
 const selectClass =
@@ -25,9 +25,14 @@ export function DashboardFilters({
 }) {
   const router = useRouter();
   const pathname = usePathname();
+  const searchParams = useSearchParams();
 
+  // Preserve every other param (in particular `dv`, the active Dashboard
+  // View's widget config — src/lib/dashboard-views.ts) rather than
+  // rebuilding the query string from scratch, so switching the Team or
+  // Initiative filter never silently discards a custom widget selection.
   function updateParam(key: "team" | "initiative", value: string) {
-    const params = new URLSearchParams();
+    const params = new URLSearchParams(searchParams.toString());
     params.set("team", key === "team" ? value : currentTeam);
     params.set("initiative", key === "initiative" ? value : currentInitiative);
     router.push(`${pathname}?${params.toString()}`);

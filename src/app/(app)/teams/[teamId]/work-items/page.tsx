@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import Link from "next/link";
-import { Plus, ClipboardList, ArrowLeft, Columns3 } from "lucide-react";
+import { Plus, ClipboardList, ArrowLeft, Columns3, LayoutDashboard } from "lucide-react";
 import { ForbiddenState } from "@/components/layout/forbidden-state";
 import { resolveStatusMeta } from "@/components/work-items/status-pill";
 import { ViewToolbar, type SavedViewOption } from "@/components/work-items/view-toolbar";
@@ -217,6 +217,13 @@ export default async function WorkItemsListPage({
             </p>
           </div>
           <div className="flex items-center gap-2 self-start">
+            <Link
+              href={`/teams/${teamId}/dashboard`}
+              className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border bg-panel px-3 text-xs font-semibold text-ink shadow-2xs transition-colors hover:bg-muted"
+            >
+              <LayoutDashboard className="h-3.5 w-3.5" />
+              Dashboard
+            </Link>
             <Link
               href={`/teams/${teamId}/board`}
               className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border bg-panel px-3 text-xs font-semibold text-ink shadow-2xs transition-colors hover:bg-muted"

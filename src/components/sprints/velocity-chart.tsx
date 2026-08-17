@@ -5,9 +5,9 @@ import type { VelocityPoint } from "@/lib/sprint-reports";
 // Sprint), so no legend box is needed — the section title names it — and
 // every bar is direct-labeled since N is small (a handful of Sprints), not
 // a dense series where labeling every point would be noise. Follows the
-// same plain-div bar pattern already established by PriorityBreakdown
-// (src/components/dashboard/priority-breakdown.tsx) rather than
-// introducing a second bar-chart idiom for one more chart.
+// same plain-div bar pattern already established by BreakdownTable
+// (src/components/dashboard/breakdown-table.tsx) rather than introducing a
+// second bar-chart idiom for one more chart.
 export function VelocityChart({ points }: { points: VelocityPoint[] }) {
   if (points.length === 0) {
     return (

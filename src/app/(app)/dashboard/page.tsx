@@ -1,17 +1,21 @@
 import { redirect } from "next/navigation";
-import { CheckCircle2, Clock, AlertTriangle, Layers, Download } from "lucide-react";
-import { StatTile } from "@/components/dashboard/stat-tile";
-import { PriorityBreakdown } from "@/components/dashboard/priority-breakdown";
-import { TeamBreakdownTable } from "@/components/dashboard/team-breakdown-table";
-import { AssigneeBreakdownTable } from "@/components/dashboard/assignee-breakdown-table";
-import { CycleTimeTable } from "@/components/dashboard/cycle-time-table";
+import { Layers, Download } from "lucide-react";
 import { DashboardFilters } from "@/components/dashboard/dashboard-filters";
+import { DashboardViewToolbar, type DashboardViewOption } from "@/components/dashboard/dashboard-view-toolbar";
+import { WidgetGrid, type WidgetGridScope } from "@/components/dashboard/widget-grid";
 import { getCurrentMember } from "@/lib/get-current-member";
 import { listMemberTeamsWithRoles } from "@/lib/teams";
-import { computeDashboard } from "@/lib/dashboard";
+import { fetchScopedWorkItems, computeDashboardFromItems } from "@/lib/dashboard";
 import { computeCycleTime } from "@/lib/cycle-time";
+import { getOrgMentionCandidates } from "@/lib/work-items";
+import { decodeDashboardViewConfig } from "@/lib/dashboard-views";
+import { defaultWidgetInstances } from "@/lib/dashboard-widgets";
+import type { BreakdownLabelContext } from "@/lib/dashboard-breakdown";
 import { connectDB } from "@/lib/mongodb";
 import { Initiative } from "@/models/Initiative";
+import { Customer } from "@/models/Customer";
+import { WorkItem } from "@/models/WorkItem";
+import { DashboardView } from "@/models/DashboardView";
 
 // DB-1/DB-2: the Org-wide dashboard. Org Admins see every Team they have
 // (which, via MB-2 inheritance, is every Team in the Org) by default; a
@@ -21,18 +25,20 @@ import { Initiative } from "@/models/Initiative";
 export default async function DashboardPage({
   searchParams,
 }: {
-  searchParams: Promise<{ team?: string; initiative?: string }>;
+  searchParams: Promise<{ team?: string; initiative?: string; dv?: string }>;
 }) {
   const member = await getCurrentMember();
   if (!member) {
     redirect("/login");
   }
 
-  const { team: teamParam, initiative: initiativeParam } = await searchParams;
+  const { team: teamParam, initiative: initiativeParam, dv: dvParam } = await searchParams;
 
   const accessible = await listMemberTeamsWithRoles(member);
   const accessibleTeams = accessible.map((a) => ({ id: String(a.team._id), name: a.team.name }));
   const accessibleIds = new Set(accessibleTeams.map((t) => t.id));
+  const defaultWidgets = defaultWidgetInstances();
+  const activeWidgets = decodeDashboardViewConfig(dvParam).widgets;
 
   const isOrgAdmin = member.orgRole === "org_admin";
   const defaultTeamParam = isOrgAdmin ? "all" : accessibleTeams[0]?.id ?? "all";
@@ -76,14 +82,76 @@ export default async function DashboardPage({
 
   const initiativeIdParam = selectedInitiativeParam === "all" ? null : selectedInitiativeParam;
 
-  const [data, cycleTime] = await Promise.all([
-    computeDashboard({
-      organizationId: member.organizationId,
-      teamIds,
-      initiativeId: initiativeIdParam,
-    }),
-    computeCycleTime({ teamIds, initiativeId: initiativeIdParam }),
-  ]);
+  // One shared fetch of every Work Item in the page's Team/Initiative scope
+  // — every `summary`/`breakdown` widget on the page (however many, however
+  // differently filtered) computes from this same array in memory rather
+  // than each issuing its own Mongo query (src/lib/dashboard.ts /
+  // src/lib/dashboard-breakdown.ts).
+  const [{ items, assigneeNameById, customerNameById }, dashboardViewDocs, allCustomers, labelValues] =
+    await Promise.all([
+      fetchScopedWorkItems({
+        organizationId: member.organizationId,
+        teamIds,
+        initiativeId: initiativeIdParam,
+      }),
+      DashboardView.find({
+        organizationId: member.organizationId,
+        teamId: null,
+        $or: [{ visibility: "shared" }, { visibility: "self", createdBy: member._id }],
+      })
+        .sort({ name: 1 })
+        .lean(),
+      Customer.find({ organizationId: member.organizationId }, "name").sort({ name: 1 }).lean(),
+      WorkItem.distinct("labels", { organizationId: member.organizationId, teamId: { $in: teamIds } }) as Promise<
+        string[]
+      >,
+    ]);
+
+  const data = computeDashboardFromItems(
+    items,
+    teamIds,
+    new Map(accessibleTeams.map((t) => [t.id, t.name])),
+    assigneeNameById
+  );
+  const cycleTime = await computeCycleTime({ teamIds, initiativeId: initiativeIdParam });
+
+  const initialViews: DashboardViewOption[] = dashboardViewDocs.map((v) => ({
+    id: String(v._id),
+    name: v.name,
+    visibility: v.visibility as "self" | "shared",
+    config: v.config,
+    mine: String(v.createdBy) === String(member._id),
+  }));
+
+  const teamNameById = new Map(accessibleTeams.map((t) => [t.id, t.name]));
+  const initiativeNameById = new Map(initiatives.map((i) => [String(i._id), i.name as string]));
+  const labelCtx: BreakdownLabelContext = {
+    teamNameById,
+    assigneeNameById,
+    customerNameById,
+    initiativeNameById,
+  };
+
+  const orgMembers = await getOrgMentionCandidates(String(member.organizationId));
+  const fieldOptions = {
+    assignee: orgMembers.map((m) => ({ value: m.id, label: m.name })),
+    customerId: allCustomers.map((c) => ({ value: String(c._id), label: c.name as string })),
+    initiativeId: initiatives.map((i) => ({ value: String(i._id), label: i.name as string })),
+    teamId: accessibleTeams.map((t) => ({ value: t.id, label: t.name })),
+    labels: labelValues.filter(Boolean).map((l) => ({ value: l, label: l })),
+  };
+
+  const scope: WidgetGridScope = {
+    teamIds,
+    fixedTeamId: null,
+    teamOptions: accessible.map((a) => ({
+      id: String(a.team._id),
+      name: a.team.name,
+      sprintsEnabled: !!a.team.sprintsEnabled,
+    })),
+  };
+
+  const hasSprintWidgets = activeWidgets.some((w) => w.kind === "burndown" || w.kind === "velocity");
 
   const exportParams = new URLSearchParams();
   exportParams.set("team", selectedTeamParam);
@@ -109,6 +177,13 @@ export default async function DashboardPage({
               currentInitiative={selectedInitiativeParam}
               showAllOption={accessibleTeams.length > 1}
             />
+            <DashboardViewToolbar
+              teamId={null}
+              initialViews={initialViews}
+              defaultWidgets={defaultWidgets}
+              fieldOptions={fieldOptions}
+              teamPickOptions={fieldOptions.teamId}
+            />
             {data.total > 0 && (
               <a
                 href={`/api/dashboard/export?${exportParams.toString()}`}
@@ -121,7 +196,7 @@ export default async function DashboardPage({
           </div>
         </div>
 
-        {data.total === 0 ? (
+        {data.total === 0 && !hasSprintWidgets ? (
           <div className="rounded-xl border border-border bg-panel p-8 text-center shadow-xs">
             <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-muted text-slate mb-4">
               <Layers className="h-7 w-7" />
@@ -133,42 +208,12 @@ export default async function DashboardPage({
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-              <StatTile icon={Clock} label="Open" value={data.open} tone="in-progress" />
-              <StatTile icon={CheckCircle2} label="Closed" value={data.closed} tone="done" />
-              <StatTile icon={AlertTriangle} label="Overdue" value={data.overdue} tone="blocked" />
-              <StatTile icon={Layers} label="Total" value={data.total} tone="neutral" />
-            </div>
-
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-              <div className="rounded-lg border border-border bg-panel p-5 shadow-xs">
-                <div className="mb-4 text-[11px] font-semibold uppercase tracking-wider text-slate">
-                  Items by priority
-                </div>
-                <PriorityBreakdown byPriority={data.byPriority} />
-              </div>
-
-              <div className="rounded-lg border border-border bg-panel p-5 shadow-xs">
-                <div className="mb-4 text-[11px] font-semibold uppercase tracking-wider text-slate">
-                  By Team
-                </div>
-                <TeamBreakdownTable perTeam={data.perTeam} />
-              </div>
-
-              <div className="rounded-lg border border-border bg-panel p-5 shadow-xs">
-                <div className="mb-4 text-[11px] font-semibold uppercase tracking-wider text-slate">
-                  By Assignee
-                </div>
-                <AssigneeBreakdownTable byAssignee={data.byAssignee} />
-              </div>
-
-              <div className="rounded-lg border border-border bg-panel p-5 shadow-xs">
-                <div className="mb-4 text-[11px] font-semibold uppercase tracking-wider text-slate">
-                  Cycle &amp; lead time
-                </div>
-                <CycleTimeTable stats={cycleTime} />
-              </div>
-            </div>
+            {data.total === 0 && (
+              <p className="text-xs text-slate">
+                No Work Items match the current Team/Initiative filter — showing Sprint widgets only.
+              </p>
+            )}
+            <WidgetGrid widgets={activeWidgets} items={items} labelCtx={labelCtx} cycleTime={cycleTime} scope={scope} />
           </>
         )}
       </div>

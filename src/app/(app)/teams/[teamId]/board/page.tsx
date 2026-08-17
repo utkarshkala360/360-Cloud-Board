@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, CalendarRange } from "lucide-react";
+import { ArrowLeft, CalendarRange, LayoutDashboard } from "lucide-react";
 import { ForbiddenState } from "@/components/layout/forbidden-state";
 import { BoardView } from "@/components/work-items/board-view";
 import type { BoardItem } from "@/components/work-items/board-card";
@@ -151,15 +151,24 @@ export default async function BoardPage({
               {boardItems.length} {typeLabel.toLowerCase()}{boardItems.length === 1 ? "" : "s"}
             </p>
           </div>
-          {team.sprintsEnabled && (
+          <div className="flex items-center gap-2">
             <Link
-              href={`/teams/${teamId}/sprints`}
+              href={`/teams/${teamId}/dashboard`}
               className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border bg-panel px-3 text-xs font-semibold text-ink shadow-2xs transition-colors hover:bg-muted"
             >
-              <CalendarRange className="h-3.5 w-3.5" />
-              Sprints
+              <LayoutDashboard className="h-3.5 w-3.5" />
+              Dashboard
             </Link>
-          )}
+            {team.sprintsEnabled && (
+              <Link
+                href={`/teams/${teamId}/sprints`}
+                className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border bg-panel px-3 text-xs font-semibold text-ink shadow-2xs transition-colors hover:bg-muted"
+              >
+                <CalendarRange className="h-3.5 w-3.5" />
+                Sprints
+              </Link>
+            )}
+          </div>
         </div>
 
         <ViewToolbar

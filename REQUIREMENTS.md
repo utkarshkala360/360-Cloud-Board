@@ -291,7 +291,7 @@ Every Work Item needs a full, field-level history — not just a generic "activi
 | :--- | :--- | :--- |
 | **DB-1** | An Org-level dashboard shows, per Team: open vs. closed counts, items by priority, items overdue — using the normalized status/priority categories from ORG-7 so the numbers are actually comparable across Teams. Filterable by Initiative (ORG-5). | Must |
 | **DB-2** | Org Admins see the Org dashboard by default; Team Members see their own Team's dashboard. | Must |
-| **DB-3** | Cross-team velocity/burndown comparisons, customizable widgets, drill-down analytics — deferred to v1.1. | Won't (v1) |
+| **DB-3** | ~~Customizable widgets~~ — **overridden by direct user request, August 17, 2026, deepened same day** (see ARCHITECTURE.md's "Dashboard Views" Build Log entries). A Dashboard View lets any Member add, configure (its own filter + group-by per widget instance, Asana-style), and reorder report widgets — including Burndown/Velocity — and save it privately or shared. Available on **both** the Org Dashboard (`/dashboard`, shared = every Member in the Org) and each Team's own Dashboard (`/teams/[teamId]/dashboard`, new this same day, shared = that Team's Members only). The override stays narrow: a Burndown/Velocity widget still only ever renders one Team's own Sprint history at a time, never an aggregate/cross-Team comparison — that half of DB-3, and drill-down analytics, remain deferred to v1.1. | Won't (v1) — partially overridden |
 | **DB-4** | Org-wide search (across all Teams at once) — deferred to v1.1; v1 search stays scoped within a Team (IT-6). | Won't (v1) |
 
 ---
