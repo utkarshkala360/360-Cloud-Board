@@ -7,6 +7,11 @@ const KIND_ICON = {
   field_change: HistoryIcon,
   comment: MessageSquare,
   attachment: Paperclip,
+  // Pre-existing gap (not introduced by this change) — see the matching
+  // comment on HistoryEntry.kind in history-feed.tsx. No real work_log
+  // rows exist yet, so this is a safe generic fallback, not full work-log
+  // iconography.
+  work_log: HistoryIcon,
 } as const;
 
 // CT-7: flat, filterable rows across every Team/Customer/Initiative — a

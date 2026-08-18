@@ -137,6 +137,7 @@ export function SortableBoardCard({
   return (
     <div
       ref={setNodeRef}
+      data-testid={`card-${item.key}`}
       style={{ transform: CSS.Transform.toString(transform), transition }}
       className={`flex items-stretch rounded-md border border-border bg-panel shadow-2xs border-l-2 ${
         PRIORITY_ACCENT[item.priority]

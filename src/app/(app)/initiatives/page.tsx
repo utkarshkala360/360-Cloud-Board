@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import { Target, CalendarRange, ArrowUpRight, TrendingUp, Download } from "lucide-react";
 import { CreateInitiativeForm } from "@/components/initiatives/create-initiative-form";
-import { InitiativeRow } from "@/components/initiatives/initiative-row";
+import { LoadMoreInitiativesTable } from "@/components/initiatives/load-more-initiatives-table";
 import { InitiativesTeamFilter } from "@/components/initiatives/initiatives-team-filter";
 import { SprintCreateForm } from "@/components/sprints/sprint-create-form";
 import { VelocityChart } from "@/components/sprints/velocity-chart";
@@ -17,6 +17,8 @@ import { Initiative, type InitiativeDoc } from "@/models/Initiative";
 import { TeamMembership } from "@/models/TeamMembership";
 import { Team, type TeamDoc } from "@/models/Team";
 import { WorkItem } from "@/models/WorkItem";
+
+const PAGE_SIZE = 50;
 
 const STATUS_BADGE: Record<SprintStatus, string> = {
   planned: "bg-muted text-slate",
@@ -226,18 +228,31 @@ export default async function InitiativesPage({
     );
   }
 
-  const [initiatives, hasTeamAdmin, itemCounts] = await Promise.all([
-    Initiative.find({ organizationId: member.organizationId, teamId: null })
+  const orgTagsQuery = { organizationId: member.organizationId, teamId: null };
+  const [initiatives, initiativesTotal, hasTeamAdmin] = await Promise.all([
+    // Pagination redesign (Design 3): server-rendered first page only (50)
+    // — subsequent pages come from GET /api/initiatives via
+    // LoadMoreInitiativesTable. Only this org-level tags branch is
+    // paginated; the Team-run Sprints branch above returns before this
+    // point and is untouched (naturally low-cardinality per Team, out of
+    // scope per the plan).
+    Initiative.find(orgTagsQuery)
       .sort({ name: 1 })
+      .limit(PAGE_SIZE)
       .lean<InitiativeDoc[]>(),
+    Initiative.countDocuments(orgTagsQuery),
     member.orgRole === "org_admin"
       ? Promise.resolve(true)
       : TeamMembership.exists({ memberId: member._id, role: "admin" }),
-    WorkItem.aggregate([
-      { $match: { organizationId: member.organizationId, initiativeId: { $ne: null } } },
-      { $group: { _id: "$initiativeId", count: { $sum: 1 } } },
-    ]),
   ]);
+
+  const initiativeIds = initiatives.map((i) => i._id);
+  const itemCounts = initiativeIds.length
+    ? await WorkItem.aggregate([
+        { $match: { organizationId: member.organizationId, initiativeId: { $in: initiativeIds } } },
+        { $group: { _id: "$initiativeId", count: { $sum: 1 } } },
+      ])
+    : [];
 
   const canManage = member.orgRole === "org_admin" || !!hasTeamAdmin;
   const itemCountByInitiative = new Map(
@@ -266,7 +281,7 @@ export default async function InitiativesPage({
       )}
 
       <div className="rounded-lg border border-border bg-panel p-5">
-        {initiatives.length === 0 ? (
+        {initiativesTotal === 0 ? (
           <div className="py-8 text-center">
             <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-muted text-slate mb-3">
               <Target className="h-5 w-5" />
@@ -278,29 +293,16 @@ export default async function InitiativesPage({
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead>
-                <tr className="border-b border-border text-[11px] font-semibold uppercase tracking-wider text-slate">
-                  <th className="pb-2 pr-4 font-semibold">Name</th>
-                  <th className="pb-2 pr-4 font-semibold">Description</th>
-                  <th className="pb-2 pr-4 font-semibold">Linked Work Items</th>
-                  <th className="pb-2 pr-4 font-semibold">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {initiatives.map((initiative) => (
-                  <InitiativeRow
-                    key={String(initiative._id)}
-                    initiativeId={String(initiative._id)}
-                    name={initiative.name}
-                    description={initiative.description}
-                    itemCount={itemCountByInitiative.get(String(initiative._id)) ?? 0}
-                  />
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <LoadMoreInitiativesTable
+            initialInitiatives={initiatives.map((initiative) => ({
+              id: String(initiative._id),
+              name: initiative.name,
+              description: initiative.description,
+              itemCount: itemCountByInitiative.get(String(initiative._id)) ?? 0,
+            }))}
+            initialTotal={initiativesTotal}
+            initialHasMore={PAGE_SIZE < initiativesTotal}
+          />
         )}
       </div>
     </div>

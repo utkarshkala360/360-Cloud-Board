@@ -12,7 +12,8 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, arrayMove, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { SortableBoardCard, type BoardItem } from "@/components/work-items/board-card";
-import { orderBetween, sortByOrder } from "@/lib/ordering";
+import { orderBetween, sortByOrder, type ReorderRequest } from "@/lib/ordering";
+import { LoadMoreButton } from "@/components/shared/load-more-button";
 import type { BoardColumnDef } from "@/components/work-items/kanban-board";
 
 // Flat, all-statuses prioritization list (BD-7) — a Team's whole queue
@@ -26,13 +27,24 @@ export function BacklogList({
   canEdit,
   onReorder,
   itemLabel = "Task",
+  total,
+  hasMore,
+  loadingMore,
+  onLoadMore,
+  showLoadMore,
 }: {
   items: BoardItem[];
   columns: BoardColumnDef[];
   itemHrefBase: string;
   canEdit: boolean;
-  onReorder: (itemId: string, order: number) => void;
+  onReorder: (itemId: string, order: number, reorder: ReorderRequest) => void;
   itemLabel?: string;
+  // Pagination redesign — Backlog is one paginated flat list (Design 3).
+  total: number;
+  hasMore: boolean;
+  loadingMore: boolean;
+  onLoadMore: () => void;
+  showLoadMore: boolean;
 }) {
   const [prevItems, setPrevItems] = useState(items);
   const [ordered, setOrdered] = useState(() => sortByOrder(items));
@@ -60,9 +72,18 @@ export function BacklogList({
     const reordered = arrayMove(ordered, oldIndex, newIndex);
     setOrdered(reordered);
 
-    const before = newIndex > 0 ? reordered[newIndex - 1].order : undefined;
-    const after = newIndex < reordered.length - 1 ? reordered[newIndex + 1].order : undefined;
-    onReorder(String(active.id), orderBetween(before, after));
+    // Same "optimistic placeholder + server re-derives the true sibling"
+    // split as KanbanBoard — see that component's handleDragEnd for the
+    // full rationale. Backlog's scope is "team" (no status filter): it's
+    // one flat, all-statuses priority queue, not per-column.
+    const predecessor = newIndex > 0 ? reordered[newIndex - 1] : undefined;
+    const successor = newIndex < reordered.length - 1 ? reordered[newIndex + 1] : undefined;
+    const newOrder = orderBetween(predecessor?.order, successor?.order);
+    onReorder(String(active.id), newOrder, {
+      scope: "team",
+      afterItemId: predecessor?.id ?? null,
+      beforeItemId: successor?.id ?? null,
+    });
   }
 
   if (items.length === 0) {
@@ -98,6 +119,17 @@ export function BacklogList({
           ))}
         </div>
       </SortableContext>
+      {showLoadMore && (
+        <LoadMoreButton
+          hasMore={hasMore}
+          loading={loadingMore}
+          loadedCount={items.length}
+          total={total}
+          onClick={onLoadMore}
+          itemLabel={itemLabel.toLowerCase()}
+          className="mx-auto max-w-2xl"
+        />
+      )}
     </DndContext>
   );
 }

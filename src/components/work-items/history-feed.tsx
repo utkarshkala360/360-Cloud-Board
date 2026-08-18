@@ -8,7 +8,20 @@ import { fullDateTimeTitle } from "@/lib/format-date";
 
 export type HistoryEntry = {
   id: string;
-  kind: "field_change" | "comment" | "attachment";
+  // Pre-existing gap found (not introduced) while fixing an unrelated
+  // pagination-redesign build: `ChangeHistory.kind` (models/ChangeHistory.ts)
+  // has included "work_log" since the WL-3 time-tracking feature, but this
+  // display type was never widened to match, and audit-log-table.tsx's
+  // KIND_ICON lookup was never given a "work_log" case either — both were
+  // silently masked by Next's/tsc's incremental build cache until a full
+  // `.next` wipe (needed for unrelated reasons this session) forced a fresh
+  // typecheck that surfaced it. Zero `work_log` rows exist in the real
+  // database today (confirmed directly), so this was a real but dormant gap,
+  // not something exercised in practice. Widened here to unblock the build
+  // (Non-Negotiable #8) — the fallback rendering below (same branch
+  // "field_change" already falls into) is a reasonable, non-crashing
+  // placeholder, not full work-log UI, which is out of this phase's scope.
+  kind: "field_change" | "comment" | "attachment" | "work_log";
   field?: string;
   oldValue?: unknown;
   newValue?: unknown;

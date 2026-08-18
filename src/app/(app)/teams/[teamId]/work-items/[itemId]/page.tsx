@@ -18,6 +18,7 @@ import { labelForTeam, getWorkItemTemplateDefs } from "@/lib/work-item-templates
 import { getLinksForWorkItem } from "@/lib/work-item-links";
 import { resolveOrigin } from "@/lib/origin-links";
 import { getStageTrack } from "@/lib/stage-tracks";
+import { WorkLog, type WorkLogDoc } from "@/models/WorkLog";
 
 export default async function WorkItemDetailPage({
   params,
@@ -60,7 +61,7 @@ export default async function WorkItemDetailPage({
     );
   }
 
-  const [workflow, fieldDefs, teamMembers, mentionCandidates, collaboratorMembers, subtasks, parentDoc, history, customers, initiatives, links, guestGrants, sprints, attachments, existingLabels, origin, templates, workItemStageTrack] =
+  const [workflow, fieldDefs, teamMembers, mentionCandidates, collaboratorMembers, subtasks, parentDoc, history, customers, initiatives, links, guestGrants, sprints, attachments, existingLabels, origin, templates, workItemStageTrack, workLogEntries] =
     await Promise.all([
       getEffectiveWorkflow(teamId, item.type),
       getFieldDefs(teamId, item.type),
@@ -110,6 +111,13 @@ export default async function WorkItemDetailPage({
       resolveOrigin(item.originatedFromKind, item.originatedFromId, access.member),
       getWorkItemTemplateDefs(access.member.organizationId),
       getStageTrack(access.member.organizationId, "work_item"),
+      // WL-1: only fetched for a Team with time tracking on — the panel
+      // renders nothing at all otherwise.
+      team.timeTrackingUnit
+        ? WorkLog.find({ workItemId: itemId, teamId })
+            .sort({ date: -1, createdAt: -1 })
+            .lean<WorkLogDoc[]>()
+        : Promise.resolve([]),
     ]);
 
   const referencedIds = new Set<string>();
@@ -126,6 +134,9 @@ export default async function WorkItemDetailPage({
   }
   for (const a of attachments) {
     referencedIds.add(String(a.uploadedBy));
+  }
+  for (const w of workLogEntries) {
+    referencedIds.add(String(w.memberId));
   }
   for (const s of subtasks) {
     if (s.assignee) referencedIds.add(String(s.assignee));
@@ -164,7 +175,17 @@ export default async function WorkItemDetailPage({
         canComment={canComment}
         isGuest={isGuest}
         canManageGuests={canManageGuests}
+        isTeamAdmin={access.role === "admin"}
         currentMemberId={String(access.member._id)}
+        timeTrackingUnit={team.timeTrackingUnit ?? null}
+        initialWorkLogEntries={workLogEntries.map((w) => ({
+          id: String(w._id),
+          memberId: String(w.memberId),
+          date: new Date(w.date).toISOString(),
+          amount: w.amount,
+          unit: w.unit,
+          note: w.note ?? "",
+        }))}
         workItem={{
           id: String(item._id),
           key: item.key,
@@ -184,6 +205,8 @@ export default async function WorkItemDetailPage({
           parentId: item.parentId ? String(item.parentId) : null,
           isEpic: Boolean(item.isEpic),
           macroStage: item.macroStage ?? null,
+          estimate: item.estimate ?? null,
+          actualTotal: item.actualTotal ?? 0,
           createdAt: item.createdAt.toISOString(),
           updatedAt: item.updatedAt.toISOString(),
         }}

@@ -3,21 +3,22 @@ import Link from "next/link";
 import { ArrowLeft, CalendarRange, LayoutDashboard } from "lucide-react";
 import { ForbiddenState } from "@/components/layout/forbidden-state";
 import { BoardView } from "@/components/work-items/board-view";
-import type { BoardItem } from "@/components/work-items/board-card";
 import { ViewToolbar, type SavedViewOption } from "@/components/work-items/view-toolbar";
 import { requireTeamRole } from "@/lib/authz";
 import { getEffectiveWorkflow } from "@/lib/workflow";
 import { getTeamMentionCandidates } from "@/lib/work-items";
 import { connectDB } from "@/lib/mongodb";
-import { WorkItem, type WorkItemDoc } from "@/models/WorkItem";
+import { WorkItem } from "@/models/WorkItem";
 import { Team, type TeamDoc } from "@/models/Team";
-import { Member } from "@/models/Member";
 import { Customer } from "@/models/Customer";
 import { Initiative, type InitiativeDoc } from "@/models/Initiative";
 import { SavedView } from "@/models/SavedView";
 import { labelForTeam, getWorkItemTemplateDefs } from "@/lib/work-item-templates";
 import { PRIORITIES, PRIORITY_LABEL } from "@/lib/status-categories";
 import { decodeViewConfig, buildFilterQuery } from "@/lib/work-item-views";
+import { toBoardItem, buildBoardRowMaps, type BoardRowSource } from "@/lib/board-item-row";
+
+const BOARD_PAGE_SIZE = 50;
 
 export default async function BoardPage({
   params,
@@ -66,13 +67,34 @@ export default async function BoardPage({
   const isTicket = templates.find((t) => t.key === workItemType)?.requiresCustomer ?? workItemType === "ticket";
 
   const config = decodeViewConfig(view);
+  // Board columns are always status — filtering is the only View control
+  // that applies here (ViewToolbar's showSortAndGroup={false} below); sort
+  // is drag-managed via `order`, and "group by" would mean a different
+  // column dimension entirely, a bigger visual rework than this pass covers.
+  const workflow = await getEffectiveWorkflow(teamId, workItemType);
+  const baseMatch = { teamId, type: workItemType, ...buildFilterQuery(config.filters) };
 
-  const [items, workflow, teamMembers, allCustomers, initiatives, sprints, labelOptions, savedViews] =
+  // Board pagination (Design 3): each Kanban column fetches its own first
+  // page (+ true total, for WIP limits) independently — not one big
+  // team-wide fetch like before — and the Backlog tab gets its own flat
+  // first page across every status. `columnResults`/`backlogItems` overlap
+  // is expected and merged/deduped below (an item can legitimately appear
+  // in both a column's first page and Backlog's first page); "Load More"
+  // fetches for either come from GET .../work-items?mode=board.
+  const [columnResults, backlogItems, backlogTotal, teamMembers, allCustomers, initiatives, sprints, labelOptions, savedViews] =
     await Promise.all([
-      WorkItem.find({ teamId, type: workItemType, ...buildFilterQuery(config.filters) })
-        .sort({ order: 1, createdAt: 1 })
-        .lean<WorkItemDoc[]>(),
-      getEffectiveWorkflow(teamId, workItemType),
+      Promise.all(
+        workflow.statuses.map(async (s) => {
+          const match = { ...baseMatch, status: s.key };
+          const [colItems, total] = await Promise.all([
+            WorkItem.find(match).sort({ order: 1, createdAt: 1 }).limit(BOARD_PAGE_SIZE).lean<BoardRowSource[]>(),
+            WorkItem.countDocuments(match),
+          ]);
+          return { key: s.key, items: colItems, total };
+        })
+      ),
+      WorkItem.find(baseMatch).sort({ order: 1, createdAt: 1 }).limit(BOARD_PAGE_SIZE).lean<BoardRowSource[]>(),
+      WorkItem.countDocuments(baseMatch),
       getTeamMentionCandidates(teamId),
       isTicket
         ? Customer.find({ organizationId: authz.member.organizationId }, "name").sort({ name: 1 }).lean()
@@ -93,21 +115,14 @@ export default async function BoardPage({
         .lean(),
     ]);
 
-  const assigneeIds = [...new Set(items.map((i) => i.assignee).filter(Boolean).map(String))];
-  const customerIds = isTicket
-    ? [...new Set(items.map((i) => i.customerId).filter(Boolean).map(String))]
-    : [];
-  const [assignees, customers] = await Promise.all([
-    assigneeIds.length ? Member.find({ _id: { $in: assigneeIds } }, "name").lean() : Promise.resolve([]),
-    customerIds.length ? Customer.find({ _id: { $in: customerIds } }, "name").lean() : Promise.resolve([]),
-  ]);
-  const assigneeMap = new Map(assignees.map((a) => [String(a._id), a.name as string]));
-  const customerMap = new Map(customers.map((c) => [String(c._id), c.name as string]));
+  const rawById = new Map<string, BoardRowSource>();
+  for (const c of columnResults) for (const i of c.items) rawById.set(String(i._id), i);
+  for (const i of backlogItems) rawById.set(String(i._id), i);
+  const mergedRawItems = [...rawById.values()];
 
-  // Board columns are always status — filtering is the only View control
-  // that applies here (ViewToolbar's showSortAndGroup={false} below); sort
-  // is drag-managed via `order`, and "group by" would mean a different
-  // column dimension entirely, a bigger visual rework than this pass covers.
+  const { assigneeMap, customerMap } = await buildBoardRowMaps(mergedRawItems);
+  const rowCtx = { assigneeMap, customerMap };
+
   const fieldOptions = {
     status: workflow.statuses.map((s) => ({ value: s.key, label: s.label })),
     priority: PRIORITIES.map((p) => ({ value: p, label: PRIORITY_LABEL[p] })),
@@ -119,20 +134,13 @@ export default async function BoardPage({
     teamInitiativeId: sprints.map((s) => ({ value: String(s._id), label: s.name as string })),
   };
 
-  const boardItems: BoardItem[] = items.map((item) => ({
-    id: String(item._id),
-    key: item.key,
-    title: item.title,
-    status: item.status,
-    priority: item.priority as BoardItem["priority"],
-    assigneeName: item.assignee ? assigneeMap.get(String(item.assignee)) ?? null : null,
-    labels: item.labels ?? [],
-    dueDate: item.dueDate ? new Date(item.dueDate).toISOString() : null,
-    order: item.order ?? 0,
-    createdAt: new Date(item.createdAt).toISOString(),
-    customerName: item.customerId ? customerMap.get(String(item.customerId)) ?? null : null,
-    isEpic: Boolean(item.isEpic),
+  const boardItems = mergedRawItems.map((item) => toBoardItem(item, rowCtx));
+  const columnMeta = columnResults.map((c) => ({
+    key: c.key,
+    total: c.total,
+    hasMore: c.total > BOARD_PAGE_SIZE,
   }));
+  const backlogMeta = { total: backlogTotal, hasMore: backlogTotal > BOARD_PAGE_SIZE };
 
   const canEdit = authz.role !== "viewer";
 
@@ -152,7 +160,8 @@ export default async function BoardPage({
               {team.name} · Board
             </h1>
             <p className="mt-1 text-xs text-slate">
-              {boardItems.length} {typeLabel.toLowerCase()}{boardItems.length === 1 ? "" : "s"}
+              {backlogTotal} {typeLabel.toLowerCase()}
+              {backlogTotal === 1 ? "" : "s"}
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -190,11 +199,16 @@ export default async function BoardPage({
         />
 
         <BoardView
+          key={`${workItemType}:${view ?? ""}`}
           teamId={teamId}
+          type={workItemType}
+          filterConfig={config}
           itemHrefBase={`/teams/${teamId}/work-items`}
           columns={workflow.statuses}
           transitions={workflow.transitions}
           initialItems={boardItems}
+          initialColumnMeta={columnMeta}
+          initialBacklogMeta={backlogMeta}
           canEdit={canEdit}
           itemLabel={typeLabel}
         />

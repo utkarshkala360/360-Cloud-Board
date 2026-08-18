@@ -21,11 +21,13 @@ import { PRIORITIES } from "@/lib/status-categories";
 import { Customer } from "@/models/Customer";
 import { Initiative } from "@/models/Initiative";
 import { WorkItem } from "@/models/WorkItem";
+import { WorkLog } from "@/models/WorkLog";
 import { validateSubtaskParent } from "@/lib/work-item-subtasks";
 import { validateOriginInput } from "@/lib/origin-links";
 import { ORIGIN_KINDS } from "@/lib/origin-types";
 import { computeStageNudgeSuggestion, type StageNudgeSuggestion } from "@/lib/stage-nudge";
 import { missingRequiredFields, REQUIRABLE_FIELD_LABEL, type RequirableField } from "@/lib/transition-requirements";
+import { resolveServerOrder } from "@/lib/work-item-reorder";
 
 // MB-4: a real Team role (viewer+) is checked first; a Guest with a grant
 // on this specific item (or its Initiative) gets the same read access to
@@ -62,7 +64,22 @@ const patchSchema = z.object({
   // Board/Backlog drag-to-reorder rank (BD-2/BD-7). Deliberately not in the
   // diffWorkItemFields list below — it's display metadata, not a business
   // field, so a reorder doesn't spam the audit trail with rank-change noise.
+  // Kept working as-is for non-drag callers (e.g. bulk-edit) that already
+  // compute/pass a raw numeric order.
   order: z.number().finite().optional(),
+  // Pagination redesign — Design 2: the actual drag-and-drop path. Mutually
+  // exclusive with `order` above (validated below) — KanbanBoard/
+  // BacklogList send this instead of a client-computed order number, so the
+  // server can re-derive the true DB-adjacent sibling rather than trusting
+  // the client's belief about what's at the edge of a (possibly paginated)
+  // column/list.
+  reorder: z
+    .object({
+      scope: z.enum(["column", "team"]),
+      afterItemId: z.string().nullable(),
+      beforeItemId: z.string().nullable(),
+    })
+    .optional(),
   parentId: z.string().nullable().optional(),
   // XM-1: "originated from" — both null together (clearing) or both set
   // together (setting/changing). originatedFromKind alone with a null id
@@ -72,6 +89,10 @@ const patchSchema = z.object({
   originatedFromId: z.string().nullable().optional(),
   // IT-8: mutually exclusive with having a parentId — validated below.
   isEpic: z.boolean().optional(),
+  // WL-2: interpreted in the owning Team's current timeTrackingUnit. Not
+  // restricted to Teams with a unit configured at the schema/API layer
+  // (ORG-4) — the UI simply never offers the field otherwise.
+  estimate: z.number().nonnegative().finite().nullable().optional(),
 });
 
 // Team Member and above may edit Work Items (Roles & Permissions Matrix).
@@ -107,6 +128,12 @@ export async function PATCH(
     );
   }
   const data = parsed.data;
+  if (data.order !== undefined && data.reorder !== undefined) {
+    return NextResponse.json(
+      { error: "Provide either order or reorder, not both." },
+      { status: 400 }
+    );
+  }
   const before = item.toObject();
   const previousAssignee = item.assignee ? String(item.assignee) : null;
 
@@ -140,6 +167,23 @@ export async function PATCH(
   if (data.assignee !== undefined) item.assignee = data.assignee || null;
   if (data.labels !== undefined) item.labels = data.labels;
   if (data.order !== undefined) item.order = data.order;
+  if (data.estimate !== undefined) item.estimate = data.estimate;
+
+  // Pagination redesign — Design 2: server-side authoritative reorder.
+  // Runs AFTER `item.status` above has already been updated (if this same
+  // request is also a cross-column drag), so a "column" scope always
+  // resolves against the item's real post-move status.
+  if (data.reorder !== undefined) {
+    item.order = await resolveServerOrder({
+      teamId,
+      type: item.type,
+      itemId: item._id.toString(),
+      status: item.status,
+      scope: data.reorder.scope,
+      afterItemId: data.reorder.afterItemId,
+      beforeItemId: data.reorder.beforeItemId,
+    });
+  }
 
   if (data.customerId !== undefined) {
     // WT-1: linking a Customer is optional, including for a Ticket — a Work
@@ -337,6 +381,7 @@ export async function PATCH(
       "originatedFromKind",
       "originatedFromId",
       "isEpic",
+      "estimate",
     ]),
     ...customFieldDiffs,
   ];
@@ -429,5 +474,10 @@ export async function DELETE(
   // cascade-deleted, same "don't silently destroy data" principle as
   // ChangeHistory surviving the Work Item it's about (Non-Negotiable #5).
   await WorkItem.updateMany({ parentId: item._id }, { $set: { parentId: null } });
+  // WL-3: unlike ChangeHistory/Attachments, a WorkLog row has no meaning or
+  // reachable UI once its Work Item is gone (it's operational data scoped
+  // 1:1 to the item, not an audit trail) — cascade-deleted here rather than
+  // left permanently orphaned.
+  await WorkLog.deleteMany({ workItemId: item._id });
   return NextResponse.json({ ok: true });
 }

@@ -1,8 +1,9 @@
 import "server-only";
 import mongoose from "mongoose";
 import { connectDB } from "@/lib/mongodb";
-import { ChangeHistory, type AttachmentAction } from "@/models/ChangeHistory";
+import { ChangeHistory, type AttachmentAction, type WorkLogAction } from "@/models/ChangeHistory";
 import { extractMentionedMemberIds, type MentionableMember } from "@/lib/mentions";
+import type { WorkLogUnit } from "@/models/WorkLog";
 
 export type FieldDiff = { field: string; oldValue: unknown; newValue: unknown };
 
@@ -178,6 +179,39 @@ export async function recordAttachmentChange(params: {
     attachmentAction: params.action,
     attachmentId: params.attachmentId,
     attachmentFilename: params.attachmentFilename,
+    createdAt: new Date(),
+  });
+}
+
+/**
+ * WL-3: a WorkLog entry add/edit/remove event — an audit breadcrumb only,
+ * same division of responsibility recordAttachmentChange already has (the
+ * mutable row lives in its own collection; this is just the trail). Unlike
+ * every other kind here, the underlying WorkLog row itself CAN later be
+ * edited/deleted (confirmed with the user) — that's exactly why this is a
+ * separate model rather than a ChangeHistory field_change row.
+ */
+export async function recordWorkLogChange(params: {
+  workItemId: Id;
+  teamId: Id;
+  memberId: Id;
+  action: WorkLogAction;
+  entryId: Id;
+  amount: number;
+  unit: WorkLogUnit;
+  date: Date;
+}) {
+  await connectDB();
+  return ChangeHistory.create({
+    workItemId: params.workItemId,
+    teamId: params.teamId,
+    memberId: params.memberId,
+    kind: "work_log",
+    workLogAction: params.action,
+    workLogEntryId: params.entryId,
+    workLogAmount: params.amount,
+    workLogUnit: params.unit,
+    workLogDate: params.date,
     createdAt: new Date(),
   });
 }

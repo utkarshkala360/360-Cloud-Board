@@ -7,8 +7,6 @@
 // would need. No server/DB imports here — used by both client components
 // (the builder UI) and server page loaders (query building).
 
-import { PRIORITIES, type Priority } from "@/lib/status-categories";
-
 export const FILTERABLE_FIELDS = [
   "status",
   "priority",
@@ -155,104 +153,11 @@ function conditionToMongo(cond: FilterCondition): Record<string, unknown> | null
 
 export { UNASSIGNED as UNASSIGNED_VALUE };
 
-const PRIORITY_RANK: Record<Priority, number> = Object.fromEntries(
-  PRIORITIES.map((p, i) => [p, i])
-) as Record<Priority, number>;
-
-export type SortableWorkItem = {
-  title: string;
-  key: string;
-  status: string;
-  priority: string;
-  assignee: string | null;
-  dueDate: Date | string | null;
-  createdAt: Date | string;
-  updatedAt: Date | string;
-};
-
-/**
- * Applied in JS after the Mongo fetch, not via `.sort()` in the query —
- * `status`/`priority` need semantic order (a Team's own workflow category
- * rank, the fixed Org-level priority scale), not alphabetical/ObjectId
- * order, which only a JS comparator with the right context can express.
- */
-export function applySort<T extends SortableWorkItem>(
-  items: T[],
-  sort: SortKey[],
-  ctx: { statusRank: Record<string, number>; memberNames: Record<string, string> }
-): T[] {
-  if (sort.length === 0) return items;
-
-  function compareOne(a: T, b: T, key: SortKey): number {
-    let result = 0;
-    switch (key.field) {
-      case "title":
-        result = a.title.localeCompare(b.title);
-        break;
-      case "key":
-        result = a.key.localeCompare(b.key, undefined, { numeric: true });
-        break;
-      case "status":
-        result = (ctx.statusRank[a.status] ?? 0) - (ctx.statusRank[b.status] ?? 0);
-        break;
-      case "priority":
-        result =
-          (PRIORITY_RANK[a.priority as Priority] ?? 0) -
-          (PRIORITY_RANK[b.priority as Priority] ?? 0);
-        break;
-      case "assignee":
-        result = (ctx.memberNames[a.assignee ?? ""] ?? "").localeCompare(
-          ctx.memberNames[b.assignee ?? ""] ?? ""
-        );
-        break;
-      case "dueDate": {
-        const at = a.dueDate ? new Date(a.dueDate).getTime() : Infinity;
-        const bt = b.dueDate ? new Date(b.dueDate).getTime() : Infinity;
-        result = at - bt;
-        break;
-      }
-      case "createdAt":
-        result = new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
-        break;
-      case "updatedAt":
-        result = new Date(a.updatedAt).getTime() - new Date(b.updatedAt).getTime();
-        break;
-    }
-    return key.direction === "desc" ? -result : result;
-  }
-
-  return [...items].sort((a, b) => {
-    for (const key of sort) {
-      const r = compareOne(a, b, key);
-      if (r !== 0) return r;
-    }
-    return 0;
-  });
-}
-
-export type GroupedItems<T> = { key: string; label: string; items: T[] }[];
-
-/** Values are IDs (assignee/customerId/...) or plain keys (status/priority) — the
- * caller resolves display labels since that needs context this lib doesn't have. */
-export function applyGroupBy<T extends Record<string, unknown>>(
-  items: T[],
-  groupBy: GroupByField | null,
-  labelFor: (field: GroupByField, value: string | null) => string
-): GroupedItems<T> {
-  if (!groupBy) return items.length ? [{ key: "__all__", label: "", items }] : [];
-
-  const map = new Map<string, T[]>();
-  for (const item of items) {
-    const raw = item[groupBy] as string | null | undefined;
-    const key = raw ? String(raw) : UNASSIGNED;
-    const bucket = map.get(key);
-    if (bucket) bucket.push(item);
-    else map.set(key, [item]);
-  }
-
-  return [...map.entries()].map(([key, groupItems]) => ({
-    key,
-    label: labelFor(groupBy, key === UNASSIGNED ? null : key),
-    items: groupItems,
-  }));
-}
+// `applySort`/`applyGroupBy` (in-JS sort/group over a fully-fetched array)
+// lived here through Phase "pagination redesign" Checkpoint 1 as the
+// reference implementation the new aggregation-pipeline rewrite
+// (src/lib/work-item-page-query.ts's getWorkItemsPage(), Checkpoint 2) was
+// verified against — see that file's header comment for the behavior-
+// preservation notes. Removed once the aggregation version was confirmed to
+// reproduce their output for every sort key and group-by field against real
+// seeded data, since nothing else in the codebase called them.

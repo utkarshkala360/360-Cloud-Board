@@ -17,7 +17,8 @@ import {
 import { SortableContext, arrayMove, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { SortableBoardCard, type BoardItem } from "@/components/work-items/board-card";
 import { STATUS_CATEGORY_CLASSES, type StatusCategory } from "@/lib/status-categories";
-import { orderBetween } from "@/lib/ordering";
+import { orderBetween, type ReorderRequest } from "@/lib/ordering";
+import { LoadMoreButton } from "@/components/shared/load-more-button";
 import type { WorkflowTransition } from "@/lib/workflow";
 
 export type BoardColumnDef = {
@@ -60,15 +61,29 @@ function Column({
   itemHrefBase,
   canEdit,
   isValidDropTarget,
+  total,
+  hasMore,
+  loadingMore,
+  onLoadMore,
+  showLoadMore,
 }: {
   column: BoardColumnDef;
   items: BoardItem[];
   itemHrefBase: string;
   canEdit: boolean;
   isValidDropTarget: boolean;
+  // Pagination redesign: the API's true count for this column, NOT
+  // items.length (only what's currently loaded client-side) — a WIP-limit
+  // warning must stay correct even when the column is paginated and only
+  // partially loaded.
+  total: number;
+  hasMore: boolean;
+  loadingMore: boolean;
+  onLoadMore: () => void;
+  showLoadMore: boolean;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: column.key });
-  const overLimit = !!column.wipLimit && items.length > column.wipLimit;
+  const overLimit = !!column.wipLimit && total > column.wipLimit;
 
   return (
     <div className="flex w-72 shrink-0 flex-col rounded-lg border border-border bg-surface/60">
@@ -85,7 +100,7 @@ function Column({
               : "bg-muted text-slate"
           }`}
         >
-          {items.length}
+          {total}
           {column.wipLimit ? ` / ${column.wipLimit}` : ""}
         </span>
       </div>
@@ -117,9 +132,22 @@ function Column({
           )}
         </div>
       </SortableContext>
+      {showLoadMore && (
+        <LoadMoreButton
+          hasMore={hasMore}
+          loading={loadingMore}
+          loadedCount={items.length}
+          total={total}
+          onClick={onLoadMore}
+          itemLabel="card"
+          className="border-t border-border"
+        />
+      )}
     </div>
   );
 }
+
+export type ColumnPageMeta = { total: number; hasMore: boolean; loading: boolean };
 
 export function KanbanBoard({
   items,
@@ -129,14 +157,28 @@ export function KanbanBoard({
   canEdit,
   onMove,
   itemLabel = "Task",
+  columnMeta,
+  onLoadMoreColumn,
+  showLoadMore,
 }: {
   items: BoardItem[];
   columns: BoardColumnDef[];
   transitions: WorkflowTransition[];
   itemHrefBase: string;
   canEdit: boolean;
-  onMove: (itemId: string, patch: { status?: string; order: number }) => void;
+  onMove: (itemId: string, patch: { status?: string; order: number; reorder: ReorderRequest }) => void;
   itemLabel?: string;
+  // Pagination redesign — per-column "Load More" (Design 3). Keyed by
+  // status key; a column not present here (shouldn't happen — board/
+  // page.tsx seeds one entry per Workflow status) falls back to
+  // items.length/no-more, never a crash.
+  columnMeta: Record<string, ColumnPageMeta>;
+  onLoadMoreColumn: (statusKey: string) => void;
+  // false for the two non-paginated BoardView consumers (Sprint board,
+  // Subtask board) — suppresses the Load More UI (including the "all N
+  // loaded" end state) entirely, keeping them visually identical to before
+  // this redesign.
+  showLoadMore: boolean;
 }) {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [dragStatus, setDragStatus] = useState<string | null>(null);
@@ -213,20 +255,31 @@ export function KanbanBoard({
     const finalContainer = findContainer(id, preview) ?? originalStatus;
     const finalList = preview.get(finalContainer) ?? [];
     const index = finalList.findIndex((i) => i.id === id);
-    const before = index > 0 ? finalList[index - 1].order : undefined;
-    const after = index >= 0 && index < finalList.length - 1 ? finalList[index + 1].order : undefined;
-    const newOrder = orderBetween(before, after);
+    // Predecessor/successor in the locally-loaded (possibly paginated) list
+    // — used for an immediate optimistic visual placeholder only. The
+    // server (resolveServerOrder, Design 2) re-derives the TRUE
+    // DB-adjacent sibling from the ids below rather than trusting this
+    // client-computed order value, so a drop at the edge of a
+    // partially-loaded column still lands correctly.
+    const predecessor = index > 0 ? finalList[index - 1] : undefined;
+    const successor = index >= 0 && index < finalList.length - 1 ? finalList[index + 1] : undefined;
+    const newOrder = orderBetween(predecessor?.order, successor?.order);
+    const reorder: ReorderRequest = {
+      scope: "column",
+      afterItemId: predecessor?.id ?? null,
+      beforeItemId: successor?.id ?? null,
+    };
 
     setPreview(null);
     if (finalContainer === originalStatus) {
       // Pure reorder within the same column — still worth persisting so the
       // rank survives a refresh, but it's not a status change.
       if (newOrder !== items.find((i) => i.id === id)?.order) {
-        onMove(id, { order: newOrder });
+        onMove(id, { order: newOrder, reorder });
       }
       return;
     }
-    onMove(id, { status: finalContainer, order: newOrder });
+    onMove(id, { status: finalContainer, order: newOrder, reorder });
   }
 
   const activeItem = activeId ? items.find((i) => i.id === activeId) : null;
@@ -256,16 +309,25 @@ export function KanbanBoard({
       onDragEnd={handleDragEnd}
     >
       <div className="flex gap-3 overflow-x-auto pb-2">
-        {columns.map((column) => (
-          <Column
-            key={column.key}
-            column={column}
-            items={view.get(column.key) ?? []}
-            itemHrefBase={itemHrefBase}
-            canEdit={canEdit}
-            isValidDropTarget={!allowedTargets || allowedTargets.has(column.key)}
-          />
-        ))}
+        {columns.map((column) => {
+          const meta = columnMeta[column.key];
+          const columnItems = view.get(column.key) ?? [];
+          return (
+            <Column
+              key={column.key}
+              column={column}
+              items={columnItems}
+              itemHrefBase={itemHrefBase}
+              canEdit={canEdit}
+              isValidDropTarget={!allowedTargets || allowedTargets.has(column.key)}
+              total={meta?.total ?? columnItems.length}
+              hasMore={meta?.hasMore ?? false}
+              loadingMore={meta?.loading ?? false}
+              onLoadMore={() => onLoadMoreColumn(column.key)}
+              showLoadMore={showLoadMore}
+            />
+          );
+        })}
       </div>
       <DragOverlay>
         {activeItem ? (

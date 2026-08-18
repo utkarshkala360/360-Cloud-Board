@@ -2,6 +2,39 @@
 // and the Backlog drag-to-reorder view (BD-2/BD-7). Only the moved card's
 // `order` is ever written — neighbors are left untouched — so a reorder is
 // always a single-field PATCH through the normal Work Item route.
+//
+// Pagination redesign (Design 2): the actual `order` value is now computed
+// SERVER-SIDE (src/lib/work-item-reorder.ts, PATCH .../work-items/[itemId])
+// rather than client-side via orderBetween() below using the client's
+// locally-loaded neighbor items — that stopped being safe once Board/
+// Backlog pages their data (a client can't know the TRUE DB-adjacent
+// sibling beyond what it has loaded). `orderBetween` itself is unchanged
+// and still used client-side, but now only for an immediate *optimistic*
+// visual placeholder (smooth drag feedback) — the server's response is
+// authoritative and reconciles local state afterward (board-view.tsx).
+//
+// This type is the wire shape KanbanBoard/BacklogList send instead of a
+// raw order value. Deliberately kept in this DB-free file (not
+// work-item-reorder.ts, which is server-only) since both client components
+// import it directly.
+export type ReorderRequest = {
+  // "column": true within-a-status scope (Kanban — same-column reorder or
+  // a cross-column drop, always scoped to the item's post-move status).
+  // "team": no status scoping at all (Backlog — one flat, all-statuses
+  // priority queue for the Team).
+  scope: "column" | "team";
+  // The sibling the dragged item should land AFTER (its new predecessor) —
+  // null means "believed to be the first item" (see afterItemId's use as
+  // orderBetween's `before` argument below: same predecessor concept,
+  // opposite param name — a known source of confusion, called out
+  // deliberately here).
+  afterItemId: string | null;
+  // The sibling the dragged item should land BEFORE (its new successor) —
+  // null means "believed to be the last item," which is exactly the
+  // boundary case that's unsafe to trust once a column/list is paginated
+  // (see work-item-reorder.ts's re-derivation of the true DB sibling).
+  beforeItemId: string | null;
+};
 
 const GAP = 1000;
 

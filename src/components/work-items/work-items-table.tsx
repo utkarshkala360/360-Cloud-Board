@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { StatusPill } from "@/components/work-items/status-pill";
 import { PriorityBadge } from "@/components/work-items/priority-badge";
 import { Select, SelectOption } from "@/components/ui/select";
+import { LoadMoreButton } from "@/components/shared/load-more-button";
 import type { StatusCategory, Priority } from "@/lib/status-categories";
 
 export type WorkItemRow = {
@@ -27,7 +28,21 @@ export type WorkItemRow = {
   isEpic: boolean;
 };
 
-export type WorkItemGroupData = { key: string; label: string; items: WorkItemRow[] };
+export type WorkItemGroupData = {
+  key: string;
+  label: string;
+  items: WorkItemRow[];
+  // Pagination-redesign — Load More (Checkpoint 3): when present, a group
+  // (or the single implicit "__all__" group in flat/ungrouped mode) can
+  // page independently of every other group, matching Design 1's per-group
+  // pagination. `total` is the true server-side count for this group, not
+  // just `items.length` (may be larger once more items exist than are
+  // currently loaded).
+  total?: number;
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  onLoadMore?: () => void;
+};
 
 type Option = { value: string; label: string };
 
@@ -200,7 +215,7 @@ export function WorkItemsTable({
                   {group.label}
                 </h2>
                 <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-slate">
-                  {group.items.length}
+                  {group.total ?? group.items.length}
                 </span>
               </div>
             )}
@@ -339,6 +354,17 @@ export function WorkItemsTable({
                   </tbody>
                 </table>
               </div>
+              {group.onLoadMore && (
+                <LoadMoreButton
+                  hasMore={group.hasMore ?? false}
+                  loading={group.loadingMore ?? false}
+                  loadedCount={group.items.length}
+                  total={group.total ?? group.items.length}
+                  onClick={group.onLoadMore}
+                  itemLabel="item"
+                  className="border-t border-border"
+                />
+              )}
             </div>
           </div>
         );

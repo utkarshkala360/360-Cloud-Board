@@ -52,6 +52,10 @@ import {
   type SubtaskItem,
 } from "@/components/work-items/subtasks-panel";
 import {
+  WorkLogPanel,
+  type WorkLogEntryView,
+} from "@/components/work-items/work-log-panel";
+import {
   PRIORITIES,
   PRIORITY_LABEL,
   type StatusCategory,
@@ -94,6 +98,12 @@ type WorkItemProps = {
   parentId: string | null;
   isEpic: boolean;
   macroStage: string | null;
+  // WL-2/WL-4: estimate is independent, actualTotal is the denormalized
+  // live sum of WorkLog rows (kept in sync automatically by every
+  // work-logs mutation) — both null/0 and hidden entirely when the Team
+  // has no timeTrackingUnit.
+  estimate: number | null;
+  actualTotal: number;
   createdAt: string;
   updatedAt: string;
 };
@@ -110,6 +120,7 @@ export function WorkItemDetail({
   canComment = canEdit,
   isGuest = false,
   canManageGuests = false,
+  isTeamAdmin = false,
   isOrgAdmin = false,
   workItemStageTrackEnabled = false,
   workItemStages = [],
@@ -134,6 +145,8 @@ export function WorkItemDetail({
   initialSubtasks = [],
   parentRef = null,
   existingLabels = [],
+  timeTrackingUnit = null,
+  initialWorkLogEntries = [],
 }: {
   teamId: string;
   teamName: string;
@@ -146,6 +159,10 @@ export function WorkItemDetail({
   canComment?: boolean;
   isGuest?: boolean;
   canManageGuests?: boolean;
+  // WL-3: owner-or-Team-Admin correction rights on a WorkLog entry — a
+  // stricter/narrower concept than canManageGuests, which mixes in
+  // "member who's also the reporter."
+  isTeamAdmin?: boolean;
   // Phase 16 (Design 1, StageTrack generalization): WorkItem.macroStage is
   // Org-Admin-only, same floor CJ-1/PL-1 already set for Customer/
   // Initiative — gated by both the live "work_item" StageTrack's `enabled`
@@ -181,6 +198,11 @@ export function WorkItemDetail({
   // Every label ever used on this Team's Work Items — powers the chip
   // input's autocomplete so labels stay reusable instead of re-typed.
   existingLabels?: string[];
+  // WL-1: null when this Team hasn't turned on time tracking — the
+  // Estimate field and the whole WorkLogPanel render nothing at all in
+  // that case, same "invisible, not disabled" idiom `sprints` uses above.
+  timeTrackingUnit?: "story_points" | "hours_minutes" | null;
+  initialWorkLogEntries?: WorkLogEntryView[];
 }) {
   const router = useRouter();
   // Assignee/custom-field member pickers show every active Org Member
@@ -583,6 +605,27 @@ export function WorkItemDetail({
             canEdit={canEdit}
             initialSubtasks={initialSubtasks}
             isEpic={item.isEpic}
+          />
+        )}
+
+        {!isGuest && timeTrackingUnit && (
+          <WorkLogPanel
+            teamId={teamId}
+            itemId={item.id}
+            unit={timeTrackingUnit}
+            estimate={item.estimate}
+            canEdit={canEdit}
+            canManageAll={isTeamAdmin}
+            currentMemberId={currentMemberId}
+            initialEntries={initialWorkLogEntries}
+            initialActualTotal={item.actualTotal}
+            memberNames={names}
+            memberEmails={emails}
+            onEstimateSave={
+              canEdit
+                ? async (value) => patchItem({ estimate: value })
+                : undefined
+            }
           />
         )}
 

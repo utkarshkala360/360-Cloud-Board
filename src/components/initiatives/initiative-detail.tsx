@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Pencil, Check, X, Layers, Play, CheckCircle2, LineChart as LineChartIcon } from "lucide-react";
+import { Pencil, Check, X, Layers, Play, CheckCircle2, LineChart as LineChartIcon, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { StatusPill } from "@/components/work-items/status-pill";
 import { PriorityBadge } from "@/components/work-items/priority-badge";
@@ -26,6 +26,8 @@ import type { StatusCategory, Priority } from "@/lib/status-categories";
 import type { TimelineEntry } from "@/lib/timeline";
 
 type StageOption = { key: string; label: string };
+type TeamOption = { _id: string; name: string; active: boolean };
+type WorkItemOption = { _id: string; title: string; initiativeId: string | null };
 
 const SPRINT_STATUS_BADGE: Record<SprintStatus, string> = {
   planned: "bg-muted text-slate",
@@ -297,6 +299,78 @@ export function InitiativeDetail({
   const [lifecycleStage, setLifecycleStage] = useState(initialLifecycleStage);
   const [error, setError] = useState<string | null>(null);
 
+  // Forward direction of ORG-5 tagging (the reverse — picking an Initiative
+  // from a Work Item — already exists on WorkItemDetail). Mirrors
+  // WorkItemLinksPanel's Team → Work Item picker pattern: client-side the
+  // Team list isn't role-filtered, the PATCH below is the real enforcement
+  // (Non-Negotiable #1), same as cross-team linking already relies on.
+  const [addingItem, setAddingItem] = useState(false);
+  const [addTeams, setAddTeams] = useState<TeamOption[] | null>(null);
+  const [addTeamsLoading, setAddTeamsLoading] = useState(false);
+  const [addTeamId, setAddTeamId] = useState("");
+  const [addItems, setAddItems] = useState<WorkItemOption[]>([]);
+  const [addItemsLoading, setAddItemsLoading] = useState(false);
+  const [addItemId, setAddItemId] = useState("");
+  const [addPending, setAddPending] = useState(false);
+  const [addError, setAddError] = useState<string | null>(null);
+
+  async function openAddItem() {
+    setAddingItem(true);
+    if (addTeams) return;
+    setAddTeamsLoading(true);
+    const res = await fetch("/api/teams");
+    setAddTeamsLoading(false);
+    if (!res.ok) return;
+    const data = await res.json();
+    setAddTeams((data.teams ?? []).filter((t: TeamOption) => t.active));
+  }
+
+  async function selectAddTeam(id: string) {
+    setAddTeamId(id);
+    setAddItemId("");
+    setAddItems([]);
+    if (!id) return;
+    setAddItemsLoading(true);
+    const res = await fetch(`/api/teams/${id}/work-items`);
+    setAddItemsLoading(false);
+    if (!res.ok) return;
+    const data = await res.json();
+    setAddItems(
+      (data.workItems ?? []).filter(
+        (w: WorkItemOption) => w.initiativeId !== initiativeId
+      )
+    );
+  }
+
+  function closeAddItem() {
+    setAddingItem(false);
+    setAddError(null);
+    setAddTeamId("");
+    setAddItemId("");
+    setAddItems([]);
+    setAddItemsLoading(false);
+  }
+
+  async function addLinkedItem() {
+    if (!addTeamId || !addItemId) return;
+    setAddPending(true);
+    setAddError(null);
+    const res = await fetch(`/api/teams/${addTeamId}/work-items/${addItemId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ initiativeId }),
+    });
+    setAddPending(false);
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      setAddError(data.error ?? "Something went wrong.");
+      return;
+    }
+    toast.success("Work Item tagged with this Initiative.");
+    closeAddItem();
+    router.refresh();
+  }
+
   async function patch(body: Record<string, unknown>) {
     setError(null);
     const res = await fetch(`/api/initiatives/${initiativeId}`, {
@@ -460,12 +534,24 @@ export function InitiativeDetail({
 
         <div className="rounded-lg border border-border bg-panel p-5 shadow-xs">
           <div className="mb-4 flex items-center justify-between">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate">
-              Linked Work Items
+            <div className="flex items-center gap-2">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate">
+                Linked Work Items
+              </div>
+              <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-slate">
+                {linkedItems.length}
+              </span>
             </div>
-            <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-slate">
-              {linkedItems.length}
-            </span>
+            {canManage && !addingItem && (
+              <button
+                type="button"
+                onClick={openAddItem}
+                className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:text-primary-hover"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add
+              </button>
+            )}
           </div>
           {hiddenCount > 0 && (
             <p className="mb-3 text-[11px] text-slate">
@@ -473,14 +559,14 @@ export function InitiativeDetail({
               you don&apos;t have access to.
             </p>
           )}
-          {linkedItems.length === 0 ? (
+          {linkedItems.length === 0 && !addingItem ? (
             <div className="py-8 text-center">
               <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-muted text-slate mb-3">
                 <Layers className="h-5 w-5" />
               </div>
               <p className="text-xs text-slate">No Work Items tagged with this Initiative yet.</p>
             </div>
-          ) : (
+          ) : linkedItems.length > 0 ? (
             <div className="space-y-5">
               {[...byTeam.entries()].map(([teamId, group]) => (
                 <div key={teamId}>
@@ -508,6 +594,73 @@ export function InitiativeDetail({
                   </ul>
                 </div>
               ))}
+            </div>
+          ) : null}
+
+          {addingItem && (
+            <div className="mt-3 space-y-2 border-t border-border pt-3">
+              <div className="flex flex-wrap items-end gap-2">
+                <div className="space-y-1">
+                  <label className="text-[11px] font-medium text-ink">Team</label>
+                  <Select
+                    value={addTeamId}
+                    onValueChange={selectAddTeam}
+                    disabled={addTeamsLoading}
+                    placeholder={addTeamsLoading ? "Loading Teams…" : "Select a Team…"}
+                    className="h-8 w-36 rounded-md border border-border bg-surface px-2 text-xs text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {(addTeams ?? []).map((t) => (
+                      <SelectOption key={t._id} value={t._id}>
+                        {t.name}
+                      </SelectOption>
+                    ))}
+                  </Select>
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[11px] font-medium text-ink">Work Item</label>
+                  <Select
+                    value={addItemId}
+                    onValueChange={setAddItemId}
+                    disabled={!addTeamId || addItemsLoading || (addTeamId !== "" && addItems.length === 0)}
+                    placeholder={
+                      !addTeamId
+                        ? "Pick a Team first"
+                        : addItemsLoading
+                          ? "Loading Work Items…"
+                          : addItems.length === 0
+                            ? "No Work Items to add"
+                            : "Select a Work Item…"
+                    }
+                    className="h-8 w-48 rounded-md border border-border bg-surface px-2 text-xs text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {addItems.map((w) => (
+                      <SelectOption key={w._id} value={w._id}>
+                        {w.title}
+                      </SelectOption>
+                    ))}
+                  </Select>
+                </div>
+              </div>
+
+              {addError && <p className="text-xs font-medium text-status-blocked">{addError}</p>}
+
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  disabled={!addItemId || addPending}
+                  onClick={addLinkedItem}
+                  className="inline-flex h-7 items-center rounded-md bg-primary px-2.5 text-[11px] font-semibold text-primary-foreground hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {addPending ? "Adding…" : "Add"}
+                </button>
+                <button
+                  type="button"
+                  onClick={closeAddItem}
+                  className="inline-flex h-7 items-center rounded-md px-2.5 text-[11px] font-medium text-slate hover:text-ink"
+                >
+                  Cancel
+                </button>
+              </div>
             </div>
           )}
         </div>

@@ -2,39 +2,25 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import { Plus, ClipboardList, ArrowLeft, Columns3, LayoutDashboard } from "lucide-react";
 import { ForbiddenState } from "@/components/layout/forbidden-state";
-import { resolveStatusMeta } from "@/components/work-items/status-pill";
 import { ViewToolbar, type SavedViewOption } from "@/components/work-items/view-toolbar";
-import { WorkItemsTable, type WorkItemRow } from "@/components/work-items/work-items-table";
+import {
+  LoadMoreWorkItemsTable,
+  type InitialWorkItemGroup,
+} from "@/components/work-items/load-more-work-items-table";
 import { requireTeamRole } from "@/lib/authz";
 import { getEffectiveWorkflow } from "@/lib/workflow";
 import { getTeamMentionCandidates } from "@/lib/work-items";
 import { connectDB } from "@/lib/mongodb";
-import { WorkItem, type WorkItemDoc } from "@/models/WorkItem";
+import { WorkItem } from "@/models/WorkItem";
 import { Team, type TeamDoc } from "@/models/Team";
-import { Member } from "@/models/Member";
 import { Customer } from "@/models/Customer";
 import { Initiative, type InitiativeDoc } from "@/models/Initiative";
 import { SavedView } from "@/models/SavedView";
 import { labelForTeam, getWorkItemTemplateDefs } from "@/lib/work-item-templates";
-import { fullDateTimeTitle } from "@/lib/format-date";
 import { PRIORITIES, PRIORITY_LABEL } from "@/lib/status-categories";
-import {
-  decodeViewConfig,
-  buildFilterQuery,
-  applySort,
-  applyGroupBy,
-  type GroupByField,
-} from "@/lib/work-item-views";
-
-function formatDueDate(date: Date | null | undefined) {
-  if (!date) return null;
-  const isOverdue = new Date(date) < new Date();
-  return {
-    text: new Date(date).toLocaleDateString(undefined, { month: "short", day: "numeric" }),
-    title: fullDateTimeTitle(date),
-    isOverdue,
-  };
-}
+import { decodeViewConfig, encodeViewConfig } from "@/lib/work-item-views";
+import { getWorkItemsPage, DEFAULT_PAGE_SIZE } from "@/lib/work-item-page-query";
+import { toWorkItemRow, buildRowMaps } from "@/lib/work-item-row";
 
 export default async function WorkItemsListPage({
   params,
@@ -85,7 +71,7 @@ export default async function WorkItemsListPage({
   const config = decodeViewConfig(view);
 
   const [
-    filteredItems,
+    pageResult,
     unfilteredCount,
     workflow,
     teamMembers,
@@ -95,9 +81,7 @@ export default async function WorkItemsListPage({
     labelOptions,
     savedViews,
   ] = await Promise.all([
-    WorkItem.find({ teamId, type: workItemType, ...buildFilterQuery(config.filters) })
-      .sort({ updatedAt: -1 })
-      .lean<WorkItemDoc[]>(),
+    getWorkItemsPage({ teamId, type: workItemType, config, page: 1, pageSize: DEFAULT_PAGE_SIZE }),
     WorkItem.countDocuments({ teamId, type: workItemType }),
     getEffectiveWorkflow(teamId, workItemType),
     getTeamMentionCandidates(teamId),
@@ -120,40 +104,35 @@ export default async function WorkItemsListPage({
       .lean(),
   ]);
 
-  const assigneeIds = [...new Set(filteredItems.map((i) => i.assignee).filter(Boolean).map(String))];
-  const assignees =
-    assigneeIds.length > 0
-      ? await Member.find({ _id: { $in: assigneeIds } }, "name email").lean()
-      : [];
-  const assigneeMap = new Map(assignees.map((a) => [String(a._id), a]));
-  const customerMap = new Map(customers.map((c) => [String(c._id), c.name as string]));
-  const initiativeMap = new Map(initiatives.map((i) => [String(i._id), i.name as string]));
-  const memberNames = Object.fromEntries(teamMembers.map((m) => [m.id, m.name]));
+  // getWorkItemsPage() already resolved display order/grouping via the
+  // aggregation pipeline (Design 1) — this page only needs to turn its raw
+  // items into WorkItemRows (toWorkItemRow, shared with the "Load More" API
+  // route so a page-2 row is produced identically to a page-1 row) and wrap
+  // them for LoadMoreWorkItemsTable's per-group pagination state.
+  const allItems = pageResult.mode === "flat" ? pageResult.items : pageResult.groups.flatMap((g) => g.items);
+  const { assigneeMap, customerMap } = await buildRowMaps(allItems);
+  const rowCtx = { workflow, assigneeMap, customerMap };
 
-  const statusRank = Object.fromEntries(workflow.statuses.map((s, i) => [s.key, i]));
-  const sorted = applySort(
-    filteredItems.map((i) => ({
-      ...i,
-      _id: i._id,
-      assignee: i.assignee ? String(i.assignee) : null,
-      dueDate: i.dueDate ?? null,
-    })),
-    config.sort,
-    { statusRank, memberNames }
-  );
+  const initialGroups: InitialWorkItemGroup[] =
+    pageResult.mode === "flat"
+      ? [
+          {
+            key: "__all__",
+            label: "",
+            items: pageResult.items.map((i) => toWorkItemRow(i, rowCtx)),
+            total: pageResult.total,
+            hasMore: pageResult.hasMore,
+          },
+        ]
+      : pageResult.groups.map((g) => ({
+          key: g.key,
+          label: g.label,
+          items: g.items.map((i) => toWorkItemRow(i, rowCtx)),
+          total: g.total,
+          hasMore: g.hasMore,
+        }));
 
-  function labelForGroup(field: GroupByField, value: string | null): string {
-    if (!value) return "None";
-    if (field === "status") return resolveStatusMeta(workflow.statuses, value).label;
-    if (field === "priority") return PRIORITY_LABEL[value as keyof typeof PRIORITY_LABEL] ?? value;
-    if (field === "assignee") return memberNames[value] ?? "Unknown";
-    if (field === "customerId") return customerMap.get(value) ?? "Unknown";
-    if (field === "initiativeId") return initiativeMap.get(value) ?? "Unknown";
-    if (field === "teamInitiativeId") return sprints.find((s) => String(s._id) === value)?.name ?? "Unknown";
-    return value;
-  }
-
-  const groups = applyGroupBy(sorted, config.groupBy, labelForGroup);
+  const totalMatching = initialGroups.reduce((sum, g) => sum + g.total, 0);
 
   const canCreate = authz.role !== "viewer";
   // IT-5: bulk-PATCHing goes through the same PATCH route as a single edit,
@@ -172,28 +151,6 @@ export default async function WorkItemsListPage({
     initiativeId: initiatives.map((i) => ({ value: String(i._id), label: i.name as string })),
     teamInitiativeId: sprints.map((s) => ({ value: String(s._id), label: s.name as string })),
   };
-
-  function toRow(item: (typeof sorted)[number]): WorkItemRow {
-    const statusMeta = resolveStatusMeta(workflow.statuses, item.status);
-    const assignee = item.assignee ? assigneeMap.get(item.assignee) : null;
-    const due = formatDueDate(item.dueDate as Date | null);
-    return {
-      id: String(item._id),
-      key: item.key,
-      title: item.title,
-      labels: item.labels ?? [],
-      statusLabel: statusMeta.label,
-      statusCategory: statusMeta.category,
-      priority: item.priority,
-      customerId: item.customerId ? String(item.customerId) : null,
-      customerName: item.customerId ? (customerMap.get(String(item.customerId)) ?? null) : null,
-      assigneeName: assignee?.name ?? null,
-      dueDateText: due?.text ?? null,
-      dueDateTitle: due?.title ?? null,
-      dueDateOverdue: due?.isOverdue ?? false,
-      isEpic: Boolean(item.isEpic),
-    };
-  }
 
   const statusOptions = fieldOptions.status;
   const assigneeOptions = fieldOptions.assignee;
@@ -215,9 +172,9 @@ export default async function WorkItemsListPage({
               {team.name} · {typeLabel}s
             </h1>
             <p className="mt-1 text-xs text-slate">
-              {sorted.length} {typeLabel.toLowerCase()}
-              {sorted.length === 1 ? "" : "s"}
-              {sorted.length !== unfilteredCount && ` (filtered from ${unfilteredCount})`}
+              {totalMatching} {typeLabel.toLowerCase()}
+              {totalMatching === 1 ? "" : "s"}
+              {totalMatching !== unfilteredCount && ` (filtered from ${unfilteredCount})`}
             </p>
           </div>
           <div className="flex items-center gap-2 self-start">
@@ -281,7 +238,7 @@ export default async function WorkItemsListPage({
               </Link>
             )}
           </div>
-        ) : sorted.length === 0 ? (
+        ) : totalMatching === 0 ? (
           <div className="rounded-xl border border-border bg-panel p-8 text-center shadow-xs">
             <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-muted text-slate mb-4">
               <ClipboardList className="h-7 w-7" />
@@ -292,18 +249,18 @@ export default async function WorkItemsListPage({
             </p>
           </div>
         ) : (
-          <WorkItemsTable
+          <LoadMoreWorkItemsTable
+            key={`${workItemType}:${encodeViewConfig(config)}`}
             teamId={teamId}
+            type={workItemType}
+            config={config}
+            isGrouped={pageResult.mode === "grouped"}
             isTicket={isTicket}
             canBulkEdit={canBulkEdit}
             statusOptions={statusOptions}
             assigneeOptions={assigneeOptions}
             sprintOptions={sprintOptions}
-            groups={groups.map((group) => ({
-              key: group.key,
-              label: group.label,
-              items: group.items.map(toRow),
-            }))}
+            initialGroups={initialGroups}
           />
         )}
       </div>

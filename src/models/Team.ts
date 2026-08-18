@@ -36,6 +36,19 @@ const TeamSchema = new Schema(
     // Planning page, the Sprint field on a Work Item, the nav link).
     // Team-Admin-editable via PATCH /api/teams/[teamId]/sprint-settings.
     sprintsEnabled: { type: Boolean, required: true, default: false },
+    // Time Tracking (WL-1, direct user override of REQUIREMENTS.md's former
+    // "Time tracking / worklogs" non-goal — see ARCHITECTURE.md Build Log).
+    // null = feature invisible for this Team, same "invisible, not
+    // disabled" precedent as sprintsEnabled/macroStage/every StageTrack. A
+    // Team Admin picks exactly one unit — Work Item Estimate and every
+    // WorkLog entry for this Team are interpreted in it. Locked once any
+    // WorkLog row exists for the Team (see PATCH /api/teams/[teamId]/time-settings)
+    // so historical Actuals can never straddle two incompatible units.
+    timeTrackingUnit: {
+      type: String,
+      enum: ["story_points", "hours_minutes"],
+      default: null,
+    },
     // Org+Team scoped queries (Non-Negotiable #4) — v1 has exactly one
     // Organization, but every Team query is still scoped by it.
     organizationId: {

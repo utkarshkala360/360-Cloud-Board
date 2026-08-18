@@ -1,10 +1,13 @@
 import mongoose, { Schema, type InferSchemaType, models, model } from "mongoose";
 
-export const CHANGE_HISTORY_KINDS = ["field_change", "comment", "attachment"] as const;
+export const CHANGE_HISTORY_KINDS = ["field_change", "comment", "attachment", "work_log"] as const;
 export type ChangeHistoryKind = (typeof CHANGE_HISTORY_KINDS)[number];
 
 export const ATTACHMENT_ACTIONS = ["added", "removed"] as const;
 export type AttachmentAction = (typeof ATTACHMENT_ACTIONS)[number];
+
+export const WORK_LOG_ACTIONS = ["added", "edited", "removed"] as const;
+export type WorkLogAction = (typeof WORK_LOG_ACTIONS)[number];
 
 // Append-only field-level audit trail (CT-1/CT-2/CT-4), the comment feed
 // (§7.1 IT-3), attachment add/remove events (IT-9, Phase 10), and Module A/B
@@ -37,6 +40,16 @@ const ChangeHistorySchema = new Schema(
     attachmentAction: { type: String, enum: ATTACHMENT_ACTIONS },
     attachmentId: { type: Schema.Types.ObjectId, ref: "Attachment" },
     attachmentFilename: { type: String },
+
+    // kind === "work_log" — an audit breadcrumb only (WL-3); the mutable
+    // WorkLog row itself is the source of truth, same division of
+    // responsibility attachments already have (file lives in its own
+    // collection/Blob, add/remove is logged here).
+    workLogAction: { type: String, enum: WORK_LOG_ACTIONS },
+    workLogEntryId: { type: Schema.Types.ObjectId, ref: "WorkLog" },
+    workLogAmount: { type: Number },
+    workLogUnit: { type: String },
+    workLogDate: { type: Date },
 
     createdAt: { type: Date, required: true, default: Date.now },
   },

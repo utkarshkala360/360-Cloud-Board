@@ -4,32 +4,80 @@ import mongoose from "mongoose";
 import { requireAnyTeamAdmin, requireTeamRole } from "@/lib/authz";
 import { getCurrentMember } from "@/lib/get-current-member";
 import { connectDB } from "@/lib/mongodb";
-import { Initiative } from "@/models/Initiative";
+import { Initiative, type InitiativeDoc } from "@/models/Initiative";
+import { WorkItem } from "@/models/WorkItem";
+
+const DEFAULT_PAGE_SIZE = 50;
 
 // ORG-5: any authenticated Member can view Initiatives (Core Platform — the
 // tag itself, not the Module B macro-stage field). Same "View only" floor
 // as Customer (Phase 6). Optional `?teamId=` narrows to just that Team's
 // Team-run Initiatives — used by Sprint-field pickers (formerly
 // `Sprint.find({ teamId })`) and the Initiatives page's Team tab.
+//
+// Pagination redesign (Design 3): pagination applies ONLY to the org-level
+// cross-team tags branch (`teamId` absent) — the plan explicitly scopes the
+// Team-run "Sprints" branch (`teamId` present) out of this pass as
+// naturally low-cardinality per Team, so that branch keeps its original
+// full-array `{ initiatives }` shape untouched (still used by Sprint-field
+// pickers that need the whole list, not a page of it).
 export async function GET(request: NextRequest) {
   const member = await getCurrentMember();
   if (!member) {
     return NextResponse.json({ error: "Not authenticated." }, { status: 401 });
   }
 
-  const teamId = request.nextUrl.searchParams.get("teamId");
-  const query: Record<string, unknown> = { organizationId: member.organizationId };
+  const sp = request.nextUrl.searchParams;
+  const teamId = sp.get("teamId");
+
+  await connectDB();
+
   if (teamId) {
     if (!mongoose.isValidObjectId(teamId)) {
       return NextResponse.json({ initiatives: [] });
     }
-    query.teamId = teamId;
+    const initiatives = await Initiative.find({ organizationId: member.organizationId, teamId })
+      .sort({ name: 1 })
+      .lean();
+    return NextResponse.json({ initiatives });
   }
 
-  await connectDB();
-  const initiatives = await Initiative.find(query).sort({ name: 1 }).lean();
+  const page = Math.max(1, Number(sp.get("page")) || 1);
+  const pageSize = Math.min(200, Math.max(1, Number(sp.get("pageSize")) || DEFAULT_PAGE_SIZE));
+  const query = { organizationId: member.organizationId, teamId: null };
 
-  return NextResponse.json({ initiatives });
+  const [initiatives, total] = await Promise.all([
+    Initiative.find(query)
+      .sort({ name: 1 })
+      .skip((page - 1) * pageSize)
+      .limit(pageSize)
+      .lean<InitiativeDoc[]>(),
+    Initiative.countDocuments(query),
+  ]);
+
+  const ids = initiatives.map((i) => i._id);
+  const itemCounts = ids.length
+    ? await WorkItem.aggregate([
+        { $match: { organizationId: member.organizationId, initiativeId: { $in: ids } } },
+        { $group: { _id: "$initiativeId", count: { $sum: 1 } } },
+      ])
+    : [];
+  const countMap = new Map(itemCounts.map((t: { _id: unknown; count: number }) => [String(t._id), t.count]));
+
+  const rows = initiatives.map((i) => ({
+    id: String(i._id),
+    name: i.name,
+    description: i.description,
+    itemCount: countMap.get(String(i._id)) ?? 0,
+  }));
+
+  return NextResponse.json({
+    initiatives: rows,
+    total,
+    page,
+    pageSize,
+    hasMore: page * pageSize < total,
+  });
 }
 
 const createSchema = z.object({

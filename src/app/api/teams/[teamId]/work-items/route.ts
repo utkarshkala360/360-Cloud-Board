@@ -14,7 +14,26 @@ import { getTemplateDef, getWorkItemTemplateDefs } from "@/lib/work-item-templat
 import { nextCreateOrder } from "@/lib/ordering";
 import { nextWorkItemSeq, formatWorkItemKey } from "@/lib/work-item-key";
 import { validateSubtaskParent } from "@/lib/work-item-subtasks";
+import { decodeViewConfig, buildFilterQuery } from "@/lib/work-item-views";
+import { getWorkItemsPage, DEFAULT_PAGE_SIZE } from "@/lib/work-item-page-query";
+import { toWorkItemRow, buildRowMaps } from "@/lib/work-item-row";
+import { toBoardItem, buildBoardRowMaps, type BoardRowSource } from "@/lib/board-item-row";
 
+// Pagination redesign (Checkpoint 3): this route serves two distinct shapes
+// from one endpoint, chosen by which query params are present —
+// deliberately backward-compatible rather than a breaking rewrite, since
+// several existing pickers (sub-task parent picker, cross-team link picker,
+// origin picker — see subtasks-panel.tsx, work-item-links-panel.tsx,
+// origin-panel.tsx) already call `GET .../work-items?type=X` expecting the
+// original `{ workItems: [...raw docs] }` shape and need the FULL matching
+// set to search/filter from client-side, not a page of it.
+//   - No `view`/`page`/`pageSize`/`groupKey` param present -> ORIGINAL
+//     behavior, byte-for-byte: `{ workItems }`, full array, `type`-only
+//     filter, `.sort({updatedAt:-1})`. Existing callers are unaffected.
+//   - Any of those params present -> NEW paginated "Load More" shape,
+//     driven by the same getWorkItemsPage() the Work Items list page uses
+//     for its first-page server render, so a page-2+ row is produced by
+//     the identical filter/sort/group-by/aggregation logic as page 1.
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ teamId: string }> }
@@ -25,13 +44,102 @@ export async function GET(
     return NextResponse.json({ error: authz.message }, { status: authz.status });
   }
 
-  const type = request.nextUrl.searchParams.get("type");
-  await connectDB();
-  const query: Record<string, unknown> = { teamId };
-  if (type) query.type = type.toLowerCase();
+  const sp = request.nextUrl.searchParams;
+  const type = sp.get("type");
+  const view = sp.get("view");
+  const pageParam = sp.get("page");
+  const pageSizeParam = sp.get("pageSize");
+  const groupKey = sp.get("groupKey");
+  const mode = sp.get("mode");
+  const status = sp.get("status");
 
-  const workItems = await WorkItem.find(query).sort({ updatedAt: -1 }).lean();
-  return NextResponse.json({ workItems });
+  await connectDB();
+
+  if (view === null && pageParam === null && pageSizeParam === null && groupKey === null && mode === null) {
+    const query: Record<string, unknown> = { teamId };
+    if (type) query.type = type.toLowerCase();
+    const workItems = await WorkItem.find(query).sort({ updatedAt: -1 }).lean();
+    return NextResponse.json({ workItems });
+  }
+
+  if (!type) {
+    return NextResponse.json({ error: "type is required for a paginated fetch." }, { status: 400 });
+  }
+
+  const normalizedType = type.toLowerCase();
+  const config = decodeViewConfig(view);
+  const page = Math.max(1, Number(pageParam) || 1);
+  const pageSize = Math.min(200, Math.max(1, Number(pageSizeParam) || DEFAULT_PAGE_SIZE));
+
+  // Board pagination (Design 3, Board section): a fundamentally different
+  // query shape from the Work Items list's aggregation above — Board
+  // always sorts by {order, createdAt} (drag rank), never a semantic
+  // sort/group-by (its ViewToolbar disables both, showSortAndGroup={false}),
+  // and pages ONE status column at a time (`status` present) or the whole
+  // flat Backlog queue (`status` absent). Simple `.find().skip().limit()`
+  // suffices — no aggregation pipeline needed.
+  if (mode === "board") {
+    const matchQuery: Record<string, unknown> = { teamId, type: normalizedType, ...buildFilterQuery(config.filters) };
+    if (status) matchQuery.status = status;
+
+    const [items, total] = await Promise.all([
+      WorkItem.find(matchQuery)
+        .sort({ order: 1, createdAt: 1 })
+        .skip((page - 1) * pageSize)
+        .limit(pageSize)
+        .lean<BoardRowSource[]>(),
+      WorkItem.countDocuments(matchQuery),
+    ]);
+
+    const { assigneeMap, customerMap } = await buildBoardRowMaps(items);
+    const ctx = { assigneeMap, customerMap };
+
+    return NextResponse.json({
+      items: items.map((i) => toBoardItem(i, ctx)),
+      total,
+      page,
+      pageSize,
+      hasMore: page * pageSize < total,
+    });
+  }
+
+  const result = await getWorkItemsPage({
+    teamId,
+    type: normalizedType,
+    config,
+    page,
+    pageSize,
+    groupKey,
+  });
+
+  const workflow = await getEffectiveWorkflow(teamId, normalizedType);
+  const allItems = result.mode === "flat" ? result.items : result.groups.flatMap((g) => g.items);
+  const { assigneeMap, customerMap } = await buildRowMaps(allItems);
+  const ctx = { workflow, assigneeMap, customerMap };
+
+  if (result.mode === "flat") {
+    return NextResponse.json({
+      mode: "flat",
+      items: result.items.map((i) => toWorkItemRow(i, ctx)),
+      total: result.total,
+      page: result.page,
+      pageSize: result.pageSize,
+      hasMore: result.hasMore,
+    });
+  }
+
+  return NextResponse.json({
+    mode: "grouped",
+    groups: result.groups.map((g) => ({
+      key: g.key,
+      label: g.label,
+      items: g.items.map((i) => toWorkItemRow(i, ctx)),
+      total: g.total,
+      page: g.page,
+      pageSize: g.pageSize,
+      hasMore: g.hasMore,
+    })),
+  });
 }
 
 const createSchema = z.object({

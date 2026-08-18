@@ -308,6 +308,19 @@ Every Work Item needs a full, field-level history — not just a generic "activi
 
 ---
 
+### 7.12 Time Tracking & Worklogs
+Added August 18, 2026, by direct user request — overrides the former "Time tracking / worklogs" non-goal (§12). Unlike a tool that only shows time spent once a task is closed, this tracks utilization per calendar day, as the work happens, and keeps Estimate and Actual as two independent numbers rather than reconciling them automatically (no automation engine, consistent with §12's still-standing non-goal).
+
+| ID | Requirement | Priority |
+| :--- | :--- | :--- |
+| **WL-1** | A Team Admin picks exactly one time-tracking unit per Team — Story Points or Hours/Minutes — off by default. A Team that never turns this on never sees an Estimate field or a time log anywhere in its UI, same "invisible, not disabled" precedent Sprints (BD-3) already set. Once the Team has logged any time, the unit is locked (a change would make historical totals unsummable). | Must |
+| **WL-2** | A Work Item carries an Estimate in the Team's configured unit, independent of Actual — set/edited by any Team Member+, with no automatic reconciliation between the two. | Must |
+| **WL-3** | Any Team Member+ can log time against a Work Item for a specific calendar day, not just the assignee. Multiple log entries per person, per item, per day are allowed (a person can log more than one chunk of work on the same item on the same day). A logged entry can be edited or deleted by whoever logged it, or by a Team Admin. | Must |
+| **WL-4** | The Actual total for a Work Item is recomputed and persisted automatically, in real time, every time a log entry is added, edited, or deleted — not a scheduled/cron recompute and not merely a live aggregate computed on read. | Must |
+| **WL-5** | Team-level management visibility: an Estimate-vs-Actual report per Work Item (Team Dashboard widget) and a CSV export of a Team's logged time over a date range. | Should |
+
+---
+
 ## 8. Module A: Customer Journey
 
 **Purpose:** give Sales, CS, and Support one shared view of where a Customer sits, while each keeps its own process underneath.
@@ -402,7 +415,7 @@ The two pieces that connect the two journeys into one loop, rather than two para
 - More than one Project per Team.
 - Native mobile apps (responsive web only).
 - On-premise/self-hosted deployment.
-- Time tracking / worklogs.
+- ~~Time tracking / worklogs.~~ — **overridden by direct user request, August 18, 2026** (see ARCHITECTURE.md's "Time Tracking (WL-1–WL-5)" Build Log entry). Per-day, per-person work logs against a Work Item are now in scope — see §7.12.
 
 ### Modules
 - A third Module beyond Customer Journey and Product Lifecycle (architecture supports it later — MG-3 — none is being built now).

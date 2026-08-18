@@ -6,6 +6,7 @@ import { WorkflowEditor } from "@/components/work-items/workflow-editor";
 import { CustomFieldsEditor } from "@/components/work-items/custom-fields-editor";
 import { DisplayLabelEditor } from "@/components/work-items/display-label-editor";
 import { SprintSettingsToggle } from "@/components/work-items/sprint-settings-toggle";
+import { TimeTrackingUnitEditor } from "@/components/work-items/time-tracking-unit-editor";
 import { requireTeamRole } from "@/lib/authz";
 import { getEffectiveWorkflow } from "@/lib/workflow";
 import { getFieldDefs } from "@/lib/custom-fields";
@@ -102,6 +103,19 @@ export default async function WorkItemConfigPage({
             any Sprint UI.
           </p>
           <SprintSettingsToggle teamId={teamId} initialEnabled={team.sprintsEnabled} />
+        </div>
+
+        <div className="rounded-lg border border-border bg-panel p-5">
+          <h2 className="mb-1 font-heading text-sm font-semibold text-ink">Time Tracking</h2>
+          <p className="mb-4 text-xs text-slate">
+            Let this Team log actual time spent on a {typeLabel} per calendar day, and set an
+            independent Estimate — pick Story Points or Hours &amp; Minutes. Off by default; a
+            Team that never turns this on never sees the Estimate field or the time log. Once any
+            time has been logged, the unit is locked — switching it (including back to Off) would
+            make historical totals unsummable, so every logged entry for this Team would need to
+            be deleted first.
+          </p>
+          <TimeTrackingUnitEditor teamId={teamId} initialUnit={team.timeTrackingUnit ?? null} />
         </div>
 
         <div className="rounded-lg border border-border bg-panel p-5">

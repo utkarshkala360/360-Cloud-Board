@@ -105,6 +105,27 @@ const WorkItemSchema = new Schema(
     // enabled and an Org Admin has set one. Editable only by Org Admin via
     // PATCH /api/teams/[teamId]/work-items/[itemId]/macro-stage.
     macroStage: { type: String, default: null },
+
+    // Time Tracking (WL-2): independent of Actual. Interpreted using the
+    // owning Team's current `timeTrackingUnit` — a plain number of story
+    // points, or total minutes for hours/minutes (the UI splits/joins H+M;
+    // only one number is ever persisted). null until a Team Member sets
+    // one; hidden entirely in the UI when the Team has no timeTrackingUnit
+    // configured.
+    estimate: { type: Number, default: null },
+
+    // WL-4: denormalized sum of this item's WorkLog rows — recomputed and
+    // written back automatically (recomputeWorkItemActualTotal in
+    // src/lib/work-log-reports.ts) every time a WorkLog entry is added,
+    // edited, or deleted, so the number in the database is always
+    // up-to-date without a person ever having to trigger anything (real-time,
+    // automatic, per direct user request — not a live-aggregate-on-read
+    // value, and not a scheduled/cron recompute). Deliberately excluded from
+    // the diffWorkItemFields audited set, same "display/derived data, not a
+    // business field a person edits" treatment `order` already gets — the
+    // underlying WorkLog add/edit/remove events are what's actually audited
+    // (recordWorkLogChange), not this rollup.
+    actualTotal: { type: Number, required: true, default: 0 },
   },
   { timestamps: true }
 );
@@ -115,6 +136,14 @@ WorkItemSchema.index({ customerId: 1 });
 WorkItemSchema.index({ organizationId: 1, initiativeId: 1 });
 WorkItemSchema.index({ parentId: 1 });
 WorkItemSchema.index({ teamId: 1, teamInitiativeId: 1 });
+// Pagination-performance pass (query engine rewrite): covers the Work Items
+// list's default "last updated" sort/pagination (previously uncovered — a
+// bare .sort({updatedAt:-1}) with no supporting index) and per-column Board
+// pagination (the existing {teamId,type,order} index above lacks `status` in
+// the prefix for a column-scoped query — {status, order} together — to use
+// it efficiently once Board pages one column at a time).
+WorkItemSchema.index({ teamId: 1, type: 1, updatedAt: -1 });
+WorkItemSchema.index({ teamId: 1, type: 1, status: 1, order: 1 });
 
 export type WorkItemDoc = InferSchemaType<typeof WorkItemSchema> & {
   _id: mongoose.Types.ObjectId;
