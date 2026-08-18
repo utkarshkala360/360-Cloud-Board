@@ -80,10 +80,10 @@ export default async function MyTeamsPage() {
                     <td className="py-3 pr-4">
                       {role === "admin" && (
                         <Link
-                          href={`/settings/teams/${team._id}`}
+                          href={`/settings/teams/${team._id}/members`}
                           className="inline-flex items-center gap-1 text-xs font-medium text-ink hover:text-primary"
                         >
-                          Manage members
+                          Manage
                           <ArrowUpRight className="h-3 w-3" />
                         </Link>
                       )}

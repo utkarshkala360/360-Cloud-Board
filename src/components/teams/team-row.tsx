@@ -134,10 +134,10 @@ export function TeamRow({
             {active ? "Deactivate" : "Activate"}
           </button>
           <Link
-            href={`/settings/teams/${teamId}`}
+            href={`/settings/teams/${teamId}/members`}
             className="inline-flex items-center gap-1 text-xs font-medium text-ink hover:text-primary"
           >
-            Manage members
+            Manage
             <ArrowUpRight className="h-3 w-3" />
           </Link>
         </div>

@@ -1,6 +1,4 @@
 import { redirect } from "next/navigation";
-import Link from "next/link";
-import { ArrowLeft } from "lucide-react";
 import { ForbiddenState } from "@/components/layout/forbidden-state";
 import { WorkflowEditor } from "@/components/work-items/workflow-editor";
 import { CustomFieldsEditor } from "@/components/work-items/custom-fields-editor";
@@ -63,24 +61,12 @@ export default async function WorkItemConfigPage({
   const lifecycleTrack = stageTracks.find((t) => t.entityType === "initiative");
 
   return (
-    
+
       <div className="space-y-6">
-        <div>
-          <Link
-            href={`/settings/teams/${teamId}`}
-            className="inline-flex items-center gap-1 text-xs font-medium text-slate hover:text-ink"
-          >
-            <ArrowLeft className="h-3 w-3" />
-            {team.name} Members
-          </Link>
-          <h1 className="mt-2 font-heading text-2xl font-bold tracking-tight text-ink">
-            {team.name} · {typeLabel} Configuration
-          </h1>
-          <p className="mt-1 text-xs text-slate">
-            Statuses, transitions, and custom fields for this Team&apos;s {typeLabel}s (WF-1/WF-2).
-            {workflow.isDefault && " Currently using the default 3-status template."}
-          </p>
-        </div>
+        <p className="text-xs text-slate">
+          Statuses, transitions, and custom fields for this Team&apos;s {typeLabel}s (WF-1/WF-2).
+          {workflow.isDefault && " Currently using the default 3-status template."}
+        </p>
 
         <div className="rounded-lg border border-border bg-panel p-5">
           <h2 className="mb-1 font-heading text-sm font-semibold text-ink">Display Label</h2>
