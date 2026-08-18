@@ -1,9 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { toast } from "sonner";
 import { InitiativeRow } from "@/components/initiatives/initiative-row";
 import { LoadMoreButton } from "@/components/shared/load-more-button";
+import { groupRows } from "@/lib/shared/group-rows";
+import { encodeViewConfig } from "@/lib/view-config";
+import type { InitiativeViewConfig } from "@/lib/initiative-views";
 
 const PAGE_SIZE = 50;
 
@@ -12,23 +15,33 @@ export type InitiativeRowData = {
   name: string;
   description: string;
   itemCount: number;
+  lifecycleStage: string | null;
+  createdByName: string;
 };
 
 /**
  * Client wrapper for the org-level (cross-team tag) Initiatives table —
- * Design 3's "Load More" pattern, same shape as Customers. Deliberately
- * NOT used for the Team-run "Sprints" branch of the Initiatives page
- * (out of scope per the plan — that branch stays a plain list, naturally
- * low-cardinality per Team).
+ * Design 3's "Load More" pattern, same shape as Customers, now also owning
+ * simple in-page grouping (see simple-view-query.ts/group-rows.ts) driven
+ * by the filter/sort/group-by toolbar rendered above it in page.tsx.
+ * Deliberately NOT used for the Team-run "Sprints" branch of the
+ * Initiatives page (out of scope per the plan — that branch stays a plain
+ * list, naturally low-cardinality per Team).
  */
 export function LoadMoreInitiativesTable({
   initialInitiatives,
   initialTotal,
   initialHasMore,
+  view,
+  stageLabelByKey,
+  showStageColumn,
 }: {
   initialInitiatives: InitiativeRowData[];
   initialTotal: number;
   initialHasMore: boolean;
+  view: InitiativeViewConfig;
+  stageLabelByKey: Record<string, string>;
+  showStageColumn: boolean;
 }) {
   const [initiatives, setInitiatives] = useState(initialInitiatives);
   const [total, setTotal] = useState(initialTotal);
@@ -41,7 +54,12 @@ export function LoadMoreInitiativesTable({
     setLoading(true);
     const nextPage = page + 1;
     try {
-      const res = await fetch(`/api/initiatives?page=${nextPage}&pageSize=${PAGE_SIZE}`);
+      const search = new URLSearchParams({
+        page: String(nextPage),
+        pageSize: String(PAGE_SIZE),
+        view: encodeViewConfig(view),
+      });
+      const res = await fetch(`/api/initiatives?${search.toString()}`);
       if (!res.ok) throw new Error("Load more failed");
       const data = await res.json();
       setInitiatives((prev) => [...prev, ...data.initiatives]);
@@ -55,6 +73,11 @@ export function LoadMoreInitiativesTable({
     }
   }
 
+  const groups = view.groupBy
+    ? groupRows(initiatives, (i) => i.lifecycleStage)
+    : [{ key: null, rows: initiatives }];
+  const colSpan = showStageColumn ? 6 : 5;
+
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-left text-sm">
@@ -63,18 +86,38 @@ export function LoadMoreInitiativesTable({
             <th className="pb-2 pr-4 font-semibold">Name</th>
             <th className="pb-2 pr-4 font-semibold">Description</th>
             <th className="pb-2 pr-4 font-semibold">Linked Work Items</th>
+            <th className="pb-2 pr-4 font-semibold">Created By</th>
+            {showStageColumn && <th className="pb-2 pr-4 font-semibold">Lifecycle Stage</th>}
             <th className="pb-2 pr-4 font-semibold">Actions</th>
           </tr>
         </thead>
         <tbody>
-          {initiatives.map((initiative) => (
-            <InitiativeRow
-              key={initiative.id}
-              initiativeId={initiative.id}
-              name={initiative.name}
-              description={initiative.description}
-              itemCount={initiative.itemCount}
-            />
+          {groups.map((group) => (
+            <Fragment key={group.key ?? "__none__"}>
+              {view.groupBy && (
+                <tr>
+                  <td colSpan={colSpan} className="pt-4 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate">
+                    {(group.key ? stageLabelByKey[group.key] : null) ?? "No stage"} · {group.rows.length}
+                  </td>
+                </tr>
+              )}
+              {group.rows.map((initiative) => (
+                <InitiativeRow
+                  key={initiative.id}
+                  initiativeId={initiative.id}
+                  name={initiative.name}
+                  description={initiative.description}
+                  itemCount={initiative.itemCount}
+                  createdByName={initiative.createdByName}
+                  stageLabel={
+                    initiative.lifecycleStage
+                      ? (stageLabelByKey[initiative.lifecycleStage] ?? initiative.lifecycleStage)
+                      : null
+                  }
+                  showStageColumn={showStageColumn}
+                />
+              ))}
+            </Fragment>
           ))}
         </tbody>
       </table>

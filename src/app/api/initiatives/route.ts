@@ -6,6 +6,14 @@ import { getCurrentMember } from "@/lib/get-current-member";
 import { connectDB } from "@/lib/mongodb";
 import { Initiative, type InitiativeDoc } from "@/models/Initiative";
 import { WorkItem } from "@/models/WorkItem";
+import { Member } from "@/models/Member";
+import { getSimpleListPage } from "@/lib/simple-view-query";
+import { decodeViewConfig } from "@/lib/view-config";
+import type {
+  InitiativeFilterField,
+  InitiativeSortField,
+  InitiativeGroupField,
+} from "@/lib/initiative-views";
 
 const DEFAULT_PAGE_SIZE = 50;
 
@@ -45,30 +53,40 @@ export async function GET(request: NextRequest) {
   const page = Math.max(1, Number(sp.get("page")) || 1);
   const pageSize = Math.min(200, Math.max(1, Number(sp.get("pageSize")) || DEFAULT_PAGE_SIZE));
   const query = { organizationId: member.organizationId, teamId: null };
+  const view = decodeViewConfig<InitiativeFilterField, InitiativeSortField, InitiativeGroupField>(
+    sp.get("view")
+  );
 
-  const [initiatives, total] = await Promise.all([
-    Initiative.find(query)
-      .sort({ name: 1 })
-      .skip((page - 1) * pageSize)
-      .limit(pageSize)
-      .lean<InitiativeDoc[]>(),
-    Initiative.countDocuments(query),
-  ]);
+  const { docs: initiatives, total } = await getSimpleListPage<InitiativeDoc, InitiativeFilterField, InitiativeSortField, InitiativeGroupField>(
+    Initiative,
+    query,
+    view,
+    { page, pageSize, defaultSort: { name: 1 } }
+  );
 
   const ids = initiatives.map((i) => i._id);
-  const itemCounts = ids.length
-    ? await WorkItem.aggregate([
-        { $match: { organizationId: member.organizationId, initiativeId: { $in: ids } } },
-        { $group: { _id: "$initiativeId", count: { $sum: 1 } } },
-      ])
-    : [];
+  const creatorIds = [...new Set(initiatives.map((i) => String(i.createdBy)))];
+  const [itemCounts, creators] = await Promise.all([
+    ids.length
+      ? WorkItem.aggregate([
+          { $match: { organizationId: member.organizationId, initiativeId: { $in: ids } } },
+          { $group: { _id: "$initiativeId", count: { $sum: 1 } } },
+        ])
+      : Promise.resolve([]),
+    creatorIds.length ? Member.find({ _id: { $in: creatorIds } }, "name").lean() : Promise.resolve([]),
+  ]);
   const countMap = new Map(itemCounts.map((t: { _id: unknown; count: number }) => [String(t._id), t.count]));
+  const nameByCreator = new Map(
+    (creators as { _id: unknown; name: string }[]).map((m) => [String(m._id), m.name])
+  );
 
   const rows = initiatives.map((i) => ({
     id: String(i._id),
     name: i.name,
     description: i.description,
     itemCount: countMap.get(String(i._id)) ?? 0,
+    lifecycleStage: i.lifecycleStage ?? null,
+    createdByName: nameByCreator.get(String(i.createdBy)) ?? "—",
   }));
 
   return NextResponse.json({

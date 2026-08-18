@@ -6,11 +6,17 @@ export function CustomerRow({
   name,
   primaryContactName,
   ticketCount,
+  createdByName,
+  stageLabel,
+  showStageColumn,
 }: {
   customerId: string;
   name: string;
   primaryContactName: string | null;
   ticketCount: number;
+  createdByName: string;
+  stageLabel: string | null;
+  showStageColumn: boolean;
 }) {
   return (
     <tr className="border-b border-border last:border-0">
@@ -19,6 +25,8 @@ export function CustomerRow({
       <td className="py-3 pr-4 text-slate">
         {ticketCount} {ticketCount === 1 ? "Ticket" : "Tickets"}
       </td>
+      <td className="py-3 pr-4 text-slate">{createdByName}</td>
+      {showStageColumn && <td className="py-3 pr-4 text-slate">{stageLabel ?? "—"}</td>}
       <td className="py-3 pr-4">
         <Link
           href={`/customers/${customerId}`}

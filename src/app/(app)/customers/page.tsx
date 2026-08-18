@@ -2,35 +2,63 @@ import { redirect } from "next/navigation";
 import { Building2 } from "lucide-react";
 import { CreateCustomerForm } from "@/components/customers/create-customer-form";
 import { LoadMoreCustomersTable } from "@/components/customers/load-more-customers-table";
+import { UrlSyncedViewToolbar } from "@/components/shared/url-synced-view-toolbar";
 import { getCurrentMember } from "@/lib/get-current-member";
 import { connectDB } from "@/lib/mongodb";
 import { Customer, type CustomerDoc } from "@/models/Customer";
 import { TeamMembership } from "@/models/TeamMembership";
 import { WorkItem } from "@/models/WorkItem";
+import { Member } from "@/models/Member";
+import { getStageTrack } from "@/lib/stage-tracks";
+import { getSimpleListPage } from "@/lib/simple-view-query";
+import { decodeViewConfig, encodeViewConfig, isEmptyViewConfig } from "@/lib/view-config";
+import {
+  CUSTOMER_FIELD_META,
+  CUSTOMER_SORT_FIELD_LABEL,
+  CUSTOMER_GROUP_FIELD_LABEL,
+  customerFilterableFields,
+  customerGroupableFields,
+  type CustomerFilterField,
+  type CustomerSortField,
+  type CustomerGroupField,
+} from "@/lib/customer-views";
 
 const PAGE_SIZE = 50;
 
 // CU-1: a Customer is Org-level, not owned by one Team — every non-Guest
 // role can view (Roles & Permissions Matrix); managing (create/edit) is
 // gated at the API layer via requireAnyTeamAdmin (see src/lib/authz.ts).
-export default async function CustomersPage() {
+export default async function CustomersPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ view?: string }>;
+}) {
   const member = await getCurrentMember();
   if (!member) {
     redirect("/login");
   }
 
+  const { view: viewParam } = await searchParams;
+  const view = decodeViewConfig<CustomerFilterField, CustomerSortField, CustomerGroupField>(viewParam);
+
   await connectDB();
   const query = { organizationId: member.organizationId };
-  const [customers, total, hasTeamAdmin] = await Promise.all([
+  const [{ docs: customers, total }, hasTeamAdmin, journeyTrack, orgMembers] = await Promise.all([
     // Pagination redesign (Design 3): server-rendered first page only (50),
     // matching the "no waterfall" first-paint precedent every other list
     // page in this codebase already follows — subsequent pages come from
     // GET /api/customers via LoadMoreCustomersTable.
-    Customer.find(query).sort({ name: 1 }).limit(PAGE_SIZE).lean<CustomerDoc[]>(),
-    Customer.countDocuments(query),
+    getSimpleListPage<CustomerDoc, CustomerFilterField, CustomerSortField, CustomerGroupField>(
+      Customer,
+      query,
+      view,
+      { page: 1, pageSize: PAGE_SIZE, defaultSort: { name: 1 } }
+    ),
     member.orgRole === "org_admin"
       ? Promise.resolve(true)
       : TeamMembership.exists({ memberId: member._id, role: "admin" }),
+    getStageTrack(member.organizationId, "customer"),
+    Member.find({ organizationId: member.organizationId }, "name").lean<{ _id: unknown; name: string }[]>(),
   ]);
 
   const ids = customers.map((c) => c._id);
@@ -45,9 +73,28 @@ export default async function CustomersPage() {
   const ticketCountByCustomer = new Map(
     ticketCounts.map((t: { _id: unknown; count: number }) => [String(t._id), t.count])
   );
+  const memberById = new Map(orgMembers.map((m) => [String(m._id), m.name]));
+
+  const journeyEnabled = !!journeyTrack?.enabled;
+  const stageOptions = (journeyTrack?.stages ?? []).map((s) => ({ value: s.key, label: s.label }));
+  const stageLabelByKey = new Map((journeyTrack?.stages ?? []).map((s) => [s.key, s.label]));
+  const memberOptions = orgMembers.map((m) => ({ value: String(m._id), label: m.name }));
+
+  const filterableFields = customerFilterableFields(journeyEnabled);
+  const groupableFields = customerGroupableFields(journeyEnabled);
+  const fields = Object.fromEntries(
+    filterableFields.map((f) => [f, CUSTOMER_FIELD_META[f]])
+  ) as Record<CustomerFilterField, (typeof CUSTOMER_FIELD_META)[CustomerFilterField]>;
+  const groupFields = Object.fromEntries(
+    groupableFields.map((f) => [f, CUSTOMER_GROUP_FIELD_LABEL[f]])
+  ) as Record<CustomerGroupField, string>;
+  const fieldOptions = {
+    journeyStage: stageOptions,
+    createdBy: memberOptions,
+  };
 
   return (
-    
+
       <div className="space-y-6">
         <div>
           <h1 className="font-heading text-2xl font-bold tracking-tight text-ink">Customers</h1>
@@ -64,24 +111,40 @@ export default async function CustomersPage() {
         )}
 
         <div className="rounded-lg border border-border bg-panel p-5">
+          <div className="mb-4">
+            <UrlSyncedViewToolbar
+              fields={fields}
+              fieldOptions={fieldOptions}
+              sortFields={CUSTOMER_SORT_FIELD_LABEL}
+              groupFields={groupFields}
+            />
+          </div>
           {total === 0 ? (
             <div className="py-8 text-center">
               <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-muted text-slate mb-3">
                 <Building2 className="h-5 w-5" />
               </div>
               <p className="text-xs text-slate">
-                {canManage
-                  ? "No Customers yet. Create the first one above."
-                  : "No Customers yet."}
+                {isEmptyViewConfig(view)
+                  ? canManage
+                    ? "No Customers yet. Create the first one above."
+                    : "No Customers yet."
+                  : "No Customers match these filters."}
               </p>
             </div>
           ) : (
             <LoadMoreCustomersTable
+              key={encodeViewConfig(view)}
+              view={view}
+              stageLabelByKey={Object.fromEntries(stageLabelByKey)}
+              showStageColumn={journeyEnabled}
               initialCustomers={customers.map((customer) => ({
                 id: String(customer._id),
                 name: customer.name,
                 primaryContactName: customer.contacts?.[0]?.name ?? null,
                 ticketCount: ticketCountByCustomer.get(String(customer._id)) ?? 0,
+                journeyStage: customer.journeyStage ?? null,
+                createdByName: memberById.get(String(customer.createdBy)) ?? "—",
               }))}
               initialTotal={total}
               initialHasMore={PAGE_SIZE < total}

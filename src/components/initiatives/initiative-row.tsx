@@ -6,11 +6,17 @@ export function InitiativeRow({
   name,
   description,
   itemCount,
+  createdByName,
+  stageLabel,
+  showStageColumn,
 }: {
   initiativeId: string;
   name: string;
   description: string;
   itemCount: number;
+  createdByName: string;
+  stageLabel: string | null;
+  showStageColumn: boolean;
 }) {
   return (
     <tr className="border-b border-border last:border-0">
@@ -19,6 +25,8 @@ export function InitiativeRow({
       <td className="py-3 pr-4 text-slate">
         {itemCount} {itemCount === 1 ? "Work Item" : "Work Items"}
       </td>
+      <td className="py-3 pr-4 text-slate">{createdByName}</td>
+      {showStageColumn && <td className="py-3 pr-4 text-slate">{stageLabel ?? "—"}</td>}
       <td className="py-3 pr-4">
         <Link
           href={`/initiatives/${initiativeId}`}

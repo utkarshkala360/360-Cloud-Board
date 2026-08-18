@@ -5,6 +5,10 @@ import { getCurrentMember } from "@/lib/get-current-member";
 import { connectDB } from "@/lib/mongodb";
 import { Customer, type CustomerDoc } from "@/models/Customer";
 import { WorkItem } from "@/models/WorkItem";
+import { Member } from "@/models/Member";
+import { getSimpleListPage } from "@/lib/simple-view-query";
+import { decodeViewConfig } from "@/lib/view-config";
+import type { CustomerFilterField, CustomerSortField, CustomerGroupField } from "@/lib/customer-views";
 
 const DEFAULT_PAGE_SIZE = 50;
 
@@ -27,35 +31,45 @@ export async function GET(request: NextRequest) {
   const sp = request.nextUrl.searchParams;
   const page = Math.max(1, Number(sp.get("page")) || 1);
   const pageSize = Math.min(200, Math.max(1, Number(sp.get("pageSize")) || DEFAULT_PAGE_SIZE));
+  const view = decodeViewConfig<CustomerFilterField, CustomerSortField, CustomerGroupField>(
+    sp.get("view")
+  );
 
   await connectDB();
   const query = { organizationId: member.organizationId };
-  const [customers, total] = await Promise.all([
-    Customer.find(query)
-      .sort({ name: 1 })
-      .skip((page - 1) * pageSize)
-      .limit(pageSize)
-      .lean<CustomerDoc[]>(),
-    Customer.countDocuments(query),
-  ]);
+  const { docs: customers, total } = await getSimpleListPage<CustomerDoc, CustomerFilterField, CustomerSortField, CustomerGroupField>(
+    Customer,
+    query,
+    view,
+    { page, pageSize, defaultSort: { name: 1 } }
+  );
 
   // Linked-Ticket counts, scoped to just this page's Customers — not every
   // Customer in the Org, matching the "only fetch what this page needs"
   // discipline the Work Items aggregation rewrite established.
   const ids = customers.map((c) => c._id);
-  const ticketCounts = ids.length
-    ? await WorkItem.aggregate([
-        { $match: { organizationId: member.organizationId, type: "ticket", customerId: { $in: ids } } },
-        { $group: { _id: "$customerId", count: { $sum: 1 } } },
-      ])
-    : [];
+  const creatorIds = [...new Set(customers.map((c) => String(c.createdBy)))];
+  const [ticketCounts, creators] = await Promise.all([
+    ids.length
+      ? WorkItem.aggregate([
+          { $match: { organizationId: member.organizationId, type: "ticket", customerId: { $in: ids } } },
+          { $group: { _id: "$customerId", count: { $sum: 1 } } },
+        ])
+      : Promise.resolve([]),
+    creatorIds.length ? Member.find({ _id: { $in: creatorIds } }, "name").lean() : Promise.resolve([]),
+  ]);
   const countMap = new Map(ticketCounts.map((t: { _id: unknown; count: number }) => [String(t._id), t.count]));
+  const nameByCreator = new Map(
+    (creators as { _id: unknown; name: string }[]).map((m) => [String(m._id), m.name])
+  );
 
   const rows = customers.map((c) => ({
     id: String(c._id),
     name: c.name,
     primaryContactName: c.contacts?.[0]?.name ?? null,
     ticketCount: countMap.get(String(c._id)) ?? 0,
+    journeyStage: c.journeyStage ?? null,
+    createdByName: nameByCreator.get(String(c.createdBy)) ?? "—",
   }));
 
   return NextResponse.json({

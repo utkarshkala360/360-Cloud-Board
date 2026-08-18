@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import Link from "next/link";
-import { Columns3, ArrowUpRight, Users2 } from "lucide-react";
+import { Columns3, ArrowUpRight, CalendarRange, Users2 } from "lucide-react";
 import { getCurrentMember } from "@/lib/get-current-member";
 import { listMemberTeamsWithRoles } from "@/lib/teams";
 
@@ -16,10 +16,12 @@ export default async function BoardsLandingPage() {
     
       <div className="space-y-6">
         <div>
-          <h1 className="font-heading text-2xl font-bold tracking-tight text-ink">Boards</h1>
+          <h1 className="font-heading text-2xl font-bold tracking-tight text-ink">
+            Boards &amp; Sprints
+          </h1>
           <p className="mt-1 text-xs text-slate">
-            Pick a Team to see its Kanban board and backlog. Columns follow that Team&apos;s
-            configured workflow (WF-1).
+            Pick a Team to see its Kanban board and backlog, or jump straight to its Sprints.
+            Columns follow that Team&apos;s configured workflow (WF-1).
           </p>
         </div>
 
@@ -48,18 +50,30 @@ export default async function BoardsLandingPage() {
                       </div>
                     </div>
                   </div>
-                  <Link
-                    href={`/teams/${team._id}/board`}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:text-primary-hover"
-                  >
-                    View Board
-                    <ArrowUpRight className="h-3 w-3" />
-                  </Link>
+                  <div className="flex items-center gap-4">
+                    {team.sprintsEnabled && (
+                      <Link
+                        href={`/initiatives?team=${team._id}`}
+                        className="inline-flex items-center gap-1 text-xs font-medium text-slate hover:text-ink"
+                      >
+                        <CalendarRange className="h-3.5 w-3.5" />
+                        View Sprints
+                        <ArrowUpRight className="h-3 w-3" />
+                      </Link>
+                    )}
+                    <Link
+                      href={`/teams/${team._id}/board`}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:text-primary-hover"
+                    >
+                      View Board
+                      <ArrowUpRight className="h-3 w-3" />
+                    </Link>
+                  </div>
                 </li>
               ))}
             </ul>
           )}
         </div>
-      </div>
+      </div>
   );
 }

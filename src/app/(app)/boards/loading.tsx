@@ -4,7 +4,7 @@ export default function Loading() {
     
       <div className="space-y-6">
         <div className="space-y-2">
-          <div className="h-7 w-32 animate-pulse rounded bg-muted" />
+          <div className="h-7 w-48 animate-pulse rounded bg-muted" />
           <div className="h-3 w-72 animate-pulse rounded bg-muted" />
         </div>
         <div className="rounded-lg border border-border bg-panel p-5">
@@ -18,6 +18,6 @@ export default function Loading() {
             </div>
           ))}
         </div>
-      </div>
+      </div>
   );
 }

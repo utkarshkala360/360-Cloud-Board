@@ -4,27 +4,23 @@ import { useState } from "react";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import * as Dialog from "@radix-ui/react-dialog";
-import { ListFilter, ArrowUpDown, Layers, Bookmark, Plus, X } from "lucide-react";
+import { Bookmark, X } from "lucide-react";
 import { Select, SelectOption } from "@/components/ui/select";
-import { MultiSelect, type MultiSelectOption } from "@/components/ui/multi-select";
-import { DatePicker } from "@/components/ui/date-picker";
+import { type MultiSelectOption } from "@/components/ui/multi-select";
+import {
+  FilterSortGroupToolbar,
+  type FieldMeta,
+} from "@/components/shared/filter-sort-group-toolbar";
 import {
   type ViewConfig,
   type FilterField,
-  type FilterCondition,
-  type FilterGroup,
   type SortField,
-  type SortKey,
   type GroupByField,
   EMPTY_VIEW_CONFIG,
   encodeViewConfig,
   decodeViewConfig,
   isEmptyViewConfig,
   FILTERABLE_FIELDS,
-  MULTI_SELECT_FIELDS,
-  SORTABLE_FIELDS,
-  GROUPABLE_FIELDS,
-  UNASSIGNED_VALUE,
 } from "@/lib/work-item-views";
 
 const FIELD_LABEL: Record<FilterField, string> = {
@@ -39,6 +35,17 @@ const FIELD_LABEL: Record<FilterField, string> = {
   dueDate: "Due date",
 };
 
+const FIELDS: Record<FilterField, FieldMeta> = Object.fromEntries(
+  FILTERABLE_FIELDS.map((f) => [
+    f,
+    {
+      label: FIELD_LABEL[f],
+      kind: f === "dueDate" ? "date" : "multi-select",
+      allowUnassigned: f === "assignee" || f === "reporter",
+    } satisfies FieldMeta,
+  ])
+) as Record<FilterField, FieldMeta>;
+
 const SORT_FIELD_LABEL: Record<SortField, string> = {
   title: "Title",
   key: "Key",
@@ -50,6 +57,15 @@ const SORT_FIELD_LABEL: Record<SortField, string> = {
   updatedAt: "Updated",
 };
 
+const GROUP_FIELD_LABEL: Record<GroupByField, string> = {
+  status: "Status",
+  priority: "Priority",
+  assignee: "Assignee",
+  customerId: "Customer",
+  initiativeId: "Initiative",
+  teamInitiativeId: "Sprint",
+};
+
 export type SavedViewOption = {
   id: string;
   name: string;
@@ -57,12 +73,6 @@ export type SavedViewOption = {
   config: ViewConfig;
   mine: boolean;
 };
-
-function newCondition(field: FilterField): FilterCondition {
-  return field === "dueDate"
-    ? { field: "dueDate", operator: "after", value: null }
-    : { field, operator: "is_any_of", values: [] };
-}
 
 // The one control surface for filter/sort/group-by + saved Views, shared by
 // the Work Items list (full read-write) and the Board view (filter-only —
@@ -107,47 +117,6 @@ export function ViewToolbar({
       params.set("view", encodeViewConfig(next));
     }
     router.push(`${pathname}?${params.toString()}`);
-  }
-
-  // --- Filters ---
-  function addGroup() {
-    pushConfig({
-      ...config,
-      filters: {
-        groups: [
-          ...config.filters.groups,
-          { id: crypto.randomUUID(), conditions: [newCondition("status")] },
-        ],
-      },
-    });
-  }
-  function removeGroup(groupId: string) {
-    pushConfig({
-      ...config,
-      filters: { groups: config.filters.groups.filter((g) => g.id !== groupId) },
-    });
-  }
-  function updateGroup(groupId: string, group: FilterGroup) {
-    pushConfig({
-      ...config,
-      filters: { groups: config.filters.groups.map((g) => (g.id === groupId ? group : g)) },
-    });
-  }
-
-  // --- Sort ---
-  function addSortKey() {
-    pushConfig({ ...config, sort: [...config.sort, { field: "updatedAt", direction: "desc" }] });
-  }
-  function updateSortKey(i: number, key: SortKey) {
-    pushConfig({ ...config, sort: config.sort.map((s, idx) => (idx === i ? key : s)) });
-  }
-  function removeSortKey(i: number) {
-    pushConfig({ ...config, sort: config.sort.filter((_, idx) => idx !== i) });
-  }
-
-  // --- Group by ---
-  function setGroupBy(field: GroupByField | null) {
-    pushConfig({ ...config, groupBy: field });
   }
 
   // --- Saved Views ---
@@ -328,277 +297,15 @@ export function ViewToolbar({
         </Dialog.Portal>
       </Dialog.Root>
 
-      {/* Filters */}
-      <PopoverPrimitive.Root>
-        <PopoverPrimitive.Trigger asChild>
-          <button
-            type="button"
-            className="border-border bg-panel text-ink hover:bg-muted inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium shadow-2xs"
-          >
-            <ListFilter className="h-3.5 w-3.5" />
-            Filter
-            {activeFilterCount > 0 && (
-              <span className="bg-primary/10 text-primary rounded-full px-1.5 py-0.5 text-[10px] font-semibold">
-                {activeFilterCount}
-              </span>
-            )}
-          </button>
-        </PopoverPrimitive.Trigger>
-        <PopoverPrimitive.Portal>
-          <PopoverPrimitive.Content
-            align="start"
-            sideOffset={4}
-            className="radix-content border-border bg-panel z-50 w-[26rem] max-w-[90vw] space-y-3 rounded-lg border p-3 shadow-md"
-          >
-            {config.filters.groups.length === 0 ? (
-              <p className="text-slate text-xs">No filters yet.</p>
-            ) : (
-              config.filters.groups.map((group, gi) => (
-                <div key={group.id}>
-                  {gi > 0 && (
-                    <div className="text-slate my-2 flex items-center gap-2 text-[10px] font-semibold uppercase">
-                      <span className="bg-border h-px flex-1" /> AND{" "}
-                      <span className="bg-border h-px flex-1" />
-                    </div>
-                  )}
-                  <div className="border-border space-y-1.5 rounded-md border p-2">
-                    {group.conditions.map((cond, ci) => (
-                      <div key={ci}>
-                        {ci > 0 && <div className="text-slate my-1 text-[10px] font-semibold">OR</div>}
-                        <ConditionRow
-                          condition={cond}
-                          fieldOptions={fieldOptions}
-                          onChange={(next) =>
-                            updateGroup(group.id, {
-                              ...group,
-                              conditions: group.conditions.map((c, idx) => (idx === ci ? next : c)),
-                            })
-                          }
-                          onRemove={() =>
-                            updateGroup(group.id, {
-                              ...group,
-                              conditions: group.conditions.filter((_, idx) => idx !== ci),
-                            })
-                          }
-                        />
-                      </div>
-                    ))}
-                    <div className="flex items-center gap-3 pt-0.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateGroup(group.id, {
-                            ...group,
-                            conditions: [...group.conditions, newCondition("status")],
-                          })
-                        }
-                        className="text-primary hover:text-primary-hover inline-flex items-center gap-1 text-[11px] font-medium"
-                      >
-                        <Plus className="h-3 w-3" />
-                        Or condition
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => removeGroup(group.id)}
-                        className="text-slate hover:text-status-blocked text-[11px] font-medium"
-                      >
-                        Remove group
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              ))
-            )}
-            <button
-              type="button"
-              onClick={addGroup}
-              className="text-primary hover:text-primary-hover inline-flex items-center gap-1 text-xs font-medium"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              And condition group
-            </button>
-          </PopoverPrimitive.Content>
-        </PopoverPrimitive.Portal>
-      </PopoverPrimitive.Root>
-
-      {showSortAndGroup && (
-        <>
-          {/* Sort */}
-          <PopoverPrimitive.Root>
-            <PopoverPrimitive.Trigger asChild>
-              <button
-                type="button"
-                className="border-border bg-panel text-ink hover:bg-muted inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium shadow-2xs"
-              >
-                <ArrowUpDown className="h-3.5 w-3.5" />
-                Sort
-                {config.sort.length > 0 && (
-                  <span className="bg-primary/10 text-primary rounded-full px-1.5 py-0.5 text-[10px] font-semibold">
-                    {config.sort.length}
-                  </span>
-                )}
-              </button>
-            </PopoverPrimitive.Trigger>
-            <PopoverPrimitive.Portal>
-              <PopoverPrimitive.Content
-                align="start"
-                sideOffset={4}
-                className="radix-content border-border bg-panel z-50 w-72 space-y-2 rounded-lg border p-3 shadow-md"
-              >
-                {config.sort.length === 0 ? (
-                  <p className="text-slate text-xs">Unsorted (most recently updated first).</p>
-                ) : (
-                  config.sort.map((key, i) => (
-                    <div key={i} className="flex items-center gap-1.5">
-                      <Select
-                        value={key.field}
-                        onValueChange={(v) => updateSortKey(i, { ...key, field: v as SortField })}
-                        className="h-8 flex-1"
-                      >
-                        {SORTABLE_FIELDS.map((f) => (
-                          <SelectOption key={f} value={f}>
-                            {SORT_FIELD_LABEL[f]}
-                          </SelectOption>
-                        ))}
-                      </Select>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateSortKey(i, {
-                            ...key,
-                            direction: key.direction === "asc" ? "desc" : "asc",
-                          })
-                        }
-                        className="border-border bg-surface text-ink hover:bg-muted flex h-8 w-8 shrink-0 items-center justify-center rounded-md border text-xs"
-                        title={key.direction === "asc" ? "Ascending" : "Descending"}
-                      >
-                        {key.direction === "asc" ? "↑" : "↓"}
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="Remove sort key"
-                        onClick={() => removeSortKey(i)}
-                        className="text-slate hover:text-status-blocked shrink-0 p-1"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  ))
-                )}
-                <button
-                  type="button"
-                  onClick={addSortKey}
-                  className="text-primary hover:text-primary-hover inline-flex items-center gap-1 text-xs font-medium"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Add sort
-                </button>
-              </PopoverPrimitive.Content>
-            </PopoverPrimitive.Portal>
-          </PopoverPrimitive.Root>
-
-          {/* Group by */}
-          <div className="flex items-center gap-1.5">
-            <Layers className="text-slate h-3.5 w-3.5" />
-            <Select
-              value={config.groupBy ?? "__none__"}
-              onValueChange={(v) => setGroupBy(v === "__none__" ? null : (v as GroupByField))}
-              className="h-8 w-36"
-            >
-              <SelectOption value="__none__">No grouping</SelectOption>
-              {GROUPABLE_FIELDS.map((f) => (
-                <SelectOption key={f} value={f}>
-                  Group by {FIELD_LABEL[f]}
-                </SelectOption>
-              ))}
-            </Select>
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
-
-function ConditionRow({
-  condition,
-  fieldOptions,
-  onChange,
-  onRemove,
-}: {
-  condition: FilterCondition;
-  fieldOptions: Record<Exclude<FilterField, "dueDate">, MultiSelectOption[]>;
-  onChange: (next: FilterCondition) => void;
-  onRemove: () => void;
-}) {
-  return (
-    <div className="flex items-center gap-1.5">
-      <Select
-        value={condition.field}
-        onValueChange={(v) => onChange(newCondition(v as FilterField))}
-        className="h-8 w-28 shrink-0"
-      >
-        {FILTERABLE_FIELDS.map((f) => (
-          <SelectOption key={f} value={f}>
-            {FIELD_LABEL[f]}
-          </SelectOption>
-        ))}
-      </Select>
-
-      {condition.field === "dueDate" ? (
-        <>
-          <Select
-            value={condition.operator}
-            onValueChange={(v) =>
-              onChange({ ...condition, operator: v as typeof condition.operator })
-            }
-            className="h-8 w-28 shrink-0"
-          >
-            <SelectOption value="before">Before</SelectOption>
-            <SelectOption value="after">After</SelectOption>
-            <SelectOption value="is_empty">Is empty</SelectOption>
-            <SelectOption value="is_not_empty">Is not empty</SelectOption>
-          </Select>
-          {(condition.operator === "before" || condition.operator === "after") && (
-            <DatePicker
-              value={condition.value ?? null}
-              onChange={(v) => onChange({ ...condition, value: v })}
-              className="h-8 flex-1"
-            />
-          )}
-        </>
-      ) : (
-        <>
-          <Select
-            value={condition.operator}
-            onValueChange={(v) =>
-              onChange({ ...condition, operator: v as typeof condition.operator })
-            }
-            className="h-8 w-24 shrink-0"
-          >
-            <SelectOption value="is_any_of">Is any of</SelectOption>
-            <SelectOption value="is_none_of">Is none of</SelectOption>
-          </Select>
-          <MultiSelect
-            options={
-              condition.field === "assignee" || condition.field === "reporter"
-                ? [{ value: UNASSIGNED_VALUE, label: "Unassigned" }, ...fieldOptions[condition.field]]
-                : fieldOptions[condition.field]
-            }
-            selected={condition.values}
-            onChange={(values) => onChange({ ...condition, values })}
-            className="h-8 flex-1"
-          />
-        </>
-      )}
-
-      <button
-        type="button"
-        aria-label="Remove condition"
-        onClick={onRemove}
-        className="text-slate hover:text-status-blocked shrink-0 p-1"
-      >
-        <X className="h-3.5 w-3.5" />
-      </button>
+      <FilterSortGroupToolbar
+        fields={FIELDS}
+        fieldOptions={fieldOptions}
+        sortFields={SORT_FIELD_LABEL}
+        groupFields={GROUP_FIELD_LABEL}
+        showSortAndGroup={showSortAndGroup}
+        config={config}
+        onConfigChange={pushConfig}
+      />
     </div>
   );
 }

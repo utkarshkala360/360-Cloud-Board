@@ -4,6 +4,7 @@ import { Target, CalendarRange, ArrowUpRight, TrendingUp, Download } from "lucid
 import { CreateInitiativeForm } from "@/components/initiatives/create-initiative-form";
 import { LoadMoreInitiativesTable } from "@/components/initiatives/load-more-initiatives-table";
 import { InitiativesTeamFilter } from "@/components/initiatives/initiatives-team-filter";
+import { UrlSyncedViewToolbar } from "@/components/shared/url-synced-view-toolbar";
 import { SprintCreateForm } from "@/components/sprints/sprint-create-form";
 import { VelocityChart } from "@/components/sprints/velocity-chart";
 import { SPRINT_STATUS_LABEL, type SprintStatus } from "@/lib/sprint-status";
@@ -17,6 +18,20 @@ import { Initiative, type InitiativeDoc } from "@/models/Initiative";
 import { TeamMembership } from "@/models/TeamMembership";
 import { Team, type TeamDoc } from "@/models/Team";
 import { WorkItem } from "@/models/WorkItem";
+import { Member } from "@/models/Member";
+import { getStageTrack } from "@/lib/stage-tracks";
+import { getSimpleListPage } from "@/lib/simple-view-query";
+import { decodeViewConfig, encodeViewConfig, isEmptyViewConfig } from "@/lib/view-config";
+import {
+  INITIATIVE_FIELD_META,
+  INITIATIVE_SORT_FIELD_LABEL,
+  INITIATIVE_GROUP_FIELD_LABEL,
+  initiativeFilterableFields,
+  initiativeGroupableFields,
+  type InitiativeFilterField,
+  type InitiativeSortField,
+  type InitiativeGroupField,
+} from "@/lib/initiative-views";
 
 const PAGE_SIZE = 50;
 
@@ -38,14 +53,14 @@ const STATUS_BADGE: Record<SprintStatus, string> = {
 export default async function InitiativesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ team?: string }>;
+  searchParams: Promise<{ team?: string; view?: string }>;
 }) {
   const member = await getCurrentMember();
   if (!member) {
     redirect("/login");
   }
 
-  const { team: teamParam } = await searchParams;
+  const { team: teamParam, view: viewParam } = await searchParams;
   const accessible = await listMemberTeamsWithRoles(member);
   const accessibleTeams = accessible.map((a) => ({ id: String(a.team._id), name: a.team.name }));
   const accessibleIds = new Set(accessibleTeams.map((t) => t.id));
@@ -229,22 +244,30 @@ export default async function InitiativesPage({
   }
 
   const orgTagsQuery = { organizationId: member.organizationId, teamId: null };
-  const [initiatives, initiativesTotal, hasTeamAdmin] = await Promise.all([
-    // Pagination redesign (Design 3): server-rendered first page only (50)
-    // — subsequent pages come from GET /api/initiatives via
-    // LoadMoreInitiativesTable. Only this org-level tags branch is
-    // paginated; the Team-run Sprints branch above returns before this
-    // point and is untouched (naturally low-cardinality per Team, out of
-    // scope per the plan).
-    Initiative.find(orgTagsQuery)
-      .sort({ name: 1 })
-      .limit(PAGE_SIZE)
-      .lean<InitiativeDoc[]>(),
-    Initiative.countDocuments(orgTagsQuery),
-    member.orgRole === "org_admin"
-      ? Promise.resolve(true)
-      : TeamMembership.exists({ memberId: member._id, role: "admin" }),
-  ]);
+  const view = decodeViewConfig<InitiativeFilterField, InitiativeSortField, InitiativeGroupField>(
+    viewParam
+  );
+
+  const [{ docs: initiatives, total: initiativesTotal }, hasTeamAdmin, lifecycleTrack, orgMembers] =
+    await Promise.all([
+      // Pagination redesign (Design 3): server-rendered first page only (50)
+      // — subsequent pages come from GET /api/initiatives via
+      // LoadMoreInitiativesTable. Only this org-level tags branch is
+      // paginated; the Team-run Sprints branch above returns before this
+      // point and is untouched (naturally low-cardinality per Team, out of
+      // scope per the plan).
+      getSimpleListPage<InitiativeDoc, InitiativeFilterField, InitiativeSortField, InitiativeGroupField>(
+        Initiative,
+        orgTagsQuery,
+        view,
+        { page: 1, pageSize: PAGE_SIZE, defaultSort: { name: 1 } }
+      ),
+      member.orgRole === "org_admin"
+        ? Promise.resolve(true)
+        : TeamMembership.exists({ memberId: member._id, role: "admin" }),
+      getStageTrack(member.organizationId, "initiative"),
+      Member.find({ organizationId: member.organizationId }, "name").lean<{ _id: unknown; name: string }[]>(),
+    ]);
 
   const initiativeIds = initiatives.map((i) => i._id);
   const itemCounts = initiativeIds.length
@@ -258,6 +281,25 @@ export default async function InitiativesPage({
   const itemCountByInitiative = new Map(
     itemCounts.map((t: { _id: unknown; count: number }) => [String(t._id), t.count])
   );
+  const memberById = new Map(orgMembers.map((m) => [String(m._id), m.name]));
+
+  const lifecycleEnabled = !!lifecycleTrack?.enabled;
+  const stageOptions = (lifecycleTrack?.stages ?? []).map((s) => ({ value: s.key, label: s.label }));
+  const stageLabelByKey = new Map((lifecycleTrack?.stages ?? []).map((s) => [s.key, s.label]));
+  const memberOptions = orgMembers.map((m) => ({ value: String(m._id), label: m.name }));
+
+  const filterableFields = initiativeFilterableFields(lifecycleEnabled);
+  const groupableFields = initiativeGroupableFields(lifecycleEnabled);
+  const fields = Object.fromEntries(
+    filterableFields.map((f) => [f, INITIATIVE_FIELD_META[f]])
+  ) as Record<InitiativeFilterField, (typeof INITIATIVE_FIELD_META)[InitiativeFilterField]>;
+  const groupFields = Object.fromEntries(
+    groupableFields.map((f) => [f, INITIATIVE_GROUP_FIELD_LABEL[f]])
+  ) as Record<InitiativeGroupField, string>;
+  const fieldOptions = {
+    lifecycleStage: stageOptions,
+    createdBy: memberOptions,
+  };
 
   return (
     <div className="space-y-6">
@@ -281,24 +323,40 @@ export default async function InitiativesPage({
       )}
 
       <div className="rounded-lg border border-border bg-panel p-5">
+        <div className="mb-4">
+          <UrlSyncedViewToolbar
+            fields={fields}
+            fieldOptions={fieldOptions}
+            sortFields={INITIATIVE_SORT_FIELD_LABEL}
+            groupFields={groupFields}
+          />
+        </div>
         {initiativesTotal === 0 ? (
           <div className="py-8 text-center">
             <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-muted text-slate mb-3">
               <Target className="h-5 w-5" />
             </div>
             <p className="text-xs text-slate">
-              {canManage
-                ? "No Initiatives yet. Create the first one above."
-                : "No Initiatives yet."}
+              {isEmptyViewConfig(view)
+                ? canManage
+                  ? "No Initiatives yet. Create the first one above."
+                  : "No Initiatives yet."
+                : "No Initiatives match these filters."}
             </p>
           </div>
         ) : (
           <LoadMoreInitiativesTable
+            key={encodeViewConfig(view)}
+            view={view}
+            stageLabelByKey={Object.fromEntries(stageLabelByKey)}
+            showStageColumn={lifecycleEnabled}
             initialInitiatives={initiatives.map((initiative) => ({
               id: String(initiative._id),
               name: initiative.name,
               description: initiative.description,
               itemCount: itemCountByInitiative.get(String(initiative._id)) ?? 0,
+              lifecycleStage: initiative.lifecycleStage ?? null,
+              createdByName: memberById.get(String(initiative.createdBy)) ?? "—",
             }))}
             initialTotal={initiativesTotal}
             initialHasMore={PAGE_SIZE < initiativesTotal}

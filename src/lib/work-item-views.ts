@@ -1,11 +1,24 @@
-// Shared filter/sort/group-by config for any "many Work Items" surface
-// (Work Items list today, Board view's filter-only subset). Deliberately a
-// two-level structure — groups combined with AND, conditions within a group
-// combined with OR — rather than an arbitrary recursive tree: covers the
-// overwhelming majority of real filters ("(status is To Do OR In Progress)
-// AND assignee is me") without the UI complexity a fully recursive builder
-// would need. No server/DB imports here — used by both client components
-// (the builder UI) and server page loaders (query building).
+// Work Item filter/sort/group-by config, built on the generic engine in
+// view-config.ts (shared with Initiatives/Customers — see that file's
+// header). This module's exports are unchanged from before the extraction:
+// everything importing from here (view-toolbar.tsx, work-item-page-query.ts,
+// dashboard code) keeps working with zero call-site changes.
+
+import type {
+  FilterCondition as CoreFilterCondition,
+  FilterGroup as CoreFilterGroup,
+  FilterConfig as CoreFilterConfig,
+  SortKey as CoreSortKey,
+  ViewConfig as CoreViewConfig,
+} from "@/lib/view-config";
+import {
+  UNASSIGNED_VALUE as CORE_UNASSIGNED_VALUE,
+  emptyViewConfig,
+  isEmptyViewConfig as coreIsEmptyViewConfig,
+  encodeViewConfig as coreEncodeViewConfig,
+  decodeViewConfig as coreDecodeViewConfig,
+  buildFilterQuery as coreBuildFilterQuery,
+} from "@/lib/view-config";
 
 export const FILTERABLE_FIELDS = [
   "status",
@@ -31,15 +44,18 @@ export const MULTI_SELECT_FIELDS: FilterField[] = [
   "teamInitiativeId",
 ];
 
-export type MultiSelectOperator = "is_any_of" | "is_none_of";
-export type DateOperator = "before" | "after" | "is_empty" | "is_not_empty";
+const DATE_FIELDS = new Set<string>(["dueDate"]);
+const ARRAY_FIELDS = new Set<string>(["labels"]);
 
-export type FilterCondition =
-  | { field: Exclude<FilterField, "dueDate">; operator: MultiSelectOperator; values: string[] }
-  | { field: "dueDate"; operator: DateOperator; value?: string | null };
+export type MultiSelectOperator = CoreFilterCondition<FilterField, "dueDate">["operator"];
+export type DateOperator = Extract<
+  CoreFilterCondition<FilterField, "dueDate">,
+  { field: "dueDate" }
+>["operator"];
 
-export type FilterGroup = { id: string; conditions: FilterCondition[] };
-export type FilterConfig = { groups: FilterGroup[] };
+export type FilterCondition = CoreFilterCondition<FilterField, "dueDate">;
+export type FilterGroup = CoreFilterGroup<FilterField, "dueDate">;
+export type FilterConfig = CoreFilterConfig<FilterField, "dueDate">;
 
 export const SORTABLE_FIELDS = [
   "title",
@@ -52,7 +68,7 @@ export const SORTABLE_FIELDS = [
   "updatedAt",
 ] as const;
 export type SortField = (typeof SORTABLE_FIELDS)[number];
-export type SortKey = { field: SortField; direction: "asc" | "desc" };
+export type SortKey = CoreSortKey<SortField>;
 
 export const GROUPABLE_FIELDS = [
   "status",
@@ -64,47 +80,25 @@ export const GROUPABLE_FIELDS = [
 ] as const;
 export type GroupByField = (typeof GROUPABLE_FIELDS)[number];
 
-export type ViewConfig = {
-  filters: FilterConfig;
-  sort: SortKey[];
-  groupBy: GroupByField | null;
-};
+export type ViewConfig = CoreViewConfig<FilterField, SortField, GroupByField, "dueDate">;
 
-export const EMPTY_VIEW_CONFIG: ViewConfig = {
-  filters: { groups: [] },
-  sort: [],
-  groupBy: null,
-};
+export const EMPTY_VIEW_CONFIG: ViewConfig = emptyViewConfig<
+  FilterField,
+  SortField,
+  GroupByField,
+  "dueDate"
+>();
 
 export function isEmptyViewConfig(config: ViewConfig): boolean {
-  return (
-    config.filters.groups.every((g) => g.conditions.length === 0) &&
-    config.sort.length === 0 &&
-    !config.groupBy
-  );
+  return coreIsEmptyViewConfig(config);
 }
 
-// Callers hand this straight to URLSearchParams.set()/read it from Next's
-// searchParams — both already percent-encode/decode the query string, so
-// encoding it again here would double-encode (still round-trips correctly,
-// since decode happens twice too, but produces uglier/longer URLs for no
-// reason).
 export function encodeViewConfig(config: ViewConfig): string {
-  return JSON.stringify(config);
+  return coreEncodeViewConfig(config);
 }
 
 export function decodeViewConfig(raw: string | undefined | null): ViewConfig {
-  if (!raw) return EMPTY_VIEW_CONFIG;
-  try {
-    const parsed = JSON.parse(raw);
-    return {
-      filters: parsed.filters?.groups ? { groups: parsed.filters.groups } : { groups: [] },
-      sort: Array.isArray(parsed.sort) ? parsed.sort : [],
-      groupBy: parsed.groupBy ?? null,
-    };
-  } catch {
-    return EMPTY_VIEW_CONFIG;
-  }
+  return coreDecodeViewConfig<FilterField, SortField, GroupByField, "dueDate">(raw);
 }
 
 /**
@@ -115,43 +109,10 @@ export function decodeViewConfig(raw: string | undefined | null): ViewConfig {
  * a real `null` match here.
  */
 export function buildFilterQuery(config: FilterConfig): Record<string, unknown> {
-  const andClauses = config.groups
-    .map((group) => {
-      const orClauses = group.conditions
-        .map((cond) => conditionToMongo(cond))
-        .filter((c): c is Record<string, unknown> => c !== null);
-      if (orClauses.length === 0) return null;
-      return orClauses.length === 1 ? orClauses[0] : { $or: orClauses };
-    })
-    .filter((c): c is Record<string, unknown> => c !== null);
-
-  if (andClauses.length === 0) return {};
-  return andClauses.length === 1 ? andClauses[0] : { $and: andClauses };
+  return coreBuildFilterQuery(config, { dateFields: DATE_FIELDS, arrayFields: ARRAY_FIELDS });
 }
 
-const UNASSIGNED = "__unassigned__";
-
-function conditionToMongo(cond: FilterCondition): Record<string, unknown> | null {
-  if (cond.field === "dueDate") {
-    if (cond.operator === "is_empty") return { dueDate: null };
-    if (cond.operator === "is_not_empty") return { dueDate: { $ne: null } };
-    if (!cond.value) return null;
-    const d = new Date(cond.value);
-    if (Number.isNaN(d.getTime())) return null;
-    return { dueDate: cond.operator === "before" ? { $lt: d } : { $gt: d } };
-  }
-
-  if (cond.values.length === 0) return null;
-
-  if (cond.field === "labels") {
-    return { labels: { [cond.operator === "is_none_of" ? "$nin" : "$in"]: cond.values } };
-  }
-
-  const resolved = cond.values.map((v) => (v === UNASSIGNED ? null : v));
-  return { [cond.field]: { [cond.operator === "is_none_of" ? "$nin" : "$in"]: resolved } };
-}
-
-export { UNASSIGNED as UNASSIGNED_VALUE };
+export const UNASSIGNED_VALUE = CORE_UNASSIGNED_VALUE;
 
 // `applySort`/`applyGroupBy` (in-JS sort/group over a fully-fetched array)
 // lived here through Phase "pagination redesign" Checkpoint 1 as the
