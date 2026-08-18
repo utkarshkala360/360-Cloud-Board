@@ -36,6 +36,24 @@
     --status-blocked: #CF222E;
     --status-blocked-bg: #FEECEE;
 
+    /* Categorical chart palette (dataviz skill default, 7 of its 8 slots —
+       validated for this panel's white surface: node scripts/validate_palette.js
+       "#2a78d6,#eb6834,#1baf7a,#eda100,#e87ba4,#008300,#4a3aa7,#e34948" --mode
+       light --surface "#FFFFFF"). Identity color for part-to-whole charts
+       (Donut) only — assigned in this fixed order, never cycled/regenerated;
+       a chart with more groups than slots folds the tail into "Other"
+       (--chart-other, slate — deliberately outside the categorical set). Bar/
+       Lollipop/Stacked/Grouped stay on the existing semantic tokens (primary/
+       status-done) since they encode magnitude or open-vs-closed, not identity.  */
+    --chart-1: #2a78d6;
+    --chart-2: #eb6834;
+    --chart-3: #1baf7a;
+    --chart-4: #eda100;
+    --chart-5: #e87ba4;
+    --chart-6: #008300;
+    --chart-7: #4a3aa7;
+    --chart-other: #8B8FA3;
+
     /* Radius */
     --radius-sm: 6px;
     --radius-md: 8px;
@@ -79,6 +97,15 @@
   --color-status-done-bg: var(--status-done-bg);
   --color-status-blocked: var(--status-blocked);
   --color-status-blocked-bg: var(--status-blocked-bg);
+
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-chart-6: var(--chart-6);
+  --color-chart-7: var(--chart-7);
+  --color-chart-other: var(--chart-other);
 
   --shadow-xs: var(--shadow-xs);
   --shadow-sm: var(--shadow-sm);

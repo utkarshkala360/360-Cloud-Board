@@ -8,8 +8,16 @@
 
 import { EMPTY_DASHBOARD_FILTER_CONFIG, type DashboardFilterConfig } from "@/lib/dashboard-filters";
 import type { DashboardGroupByField } from "@/lib/dashboard-breakdown";
+import type { CategoryChartType, BurndownChartType, VelocityChartType } from "@/lib/chart-types";
 
-export const DASHBOARD_WIDGET_KINDS = ["summary", "breakdown", "cycle_time", "burndown", "velocity"] as const;
+export const DASHBOARD_WIDGET_KINDS = [
+  "summary",
+  "breakdown",
+  "cycle_time",
+  "burndown",
+  "velocity",
+  "estimate_vs_actual",
+] as const;
 export type WidgetKind = (typeof DASHBOARD_WIDGET_KINDS)[number];
 
 export function isWidgetKind(value: unknown): value is WidgetKind {
@@ -26,6 +34,14 @@ export function isWidgetKind(value: unknown): value is WidgetKind {
 // shared fetched set, so per-widget filtering would need its own querying
 // path) — same kind of deliberate, named simplification this codebase's
 // Build Log states plainly elsewhere rather than silently under-building.
+// `chartType` is the visual on top of a kind's data (Chart Styles pass) —
+// kept as its own field per kind rather than a cross-kind axis: Breakdown's
+// styles (Bar/Stacked bar/Grouped bar/Donut/Lollipop) all read the same
+// BreakdownGroup[] shape, Burndown's (Burndown/Burnup) both read the same
+// Sprint replay, Velocity's (Bar/Line) both read the same points — none of
+// those style sets means anything on a different kind, so this stays 3
+// separate literal unions rather than one shared "chartType: string" that
+// would need per-kind validation anyway.
 export type WidgetInstance =
   | { id: string; kind: "summary"; title?: string; filters: DashboardFilterConfig }
   | {
@@ -34,6 +50,7 @@ export type WidgetInstance =
       title?: string;
       filters: DashboardFilterConfig;
       groupBy: DashboardGroupByField;
+      chartType: CategoryChartType;
     }
   | { id: string; kind: "cycle_time"; title?: string }
   // teamId: null on a Team Dashboard (the page's own Team is implicit); on
@@ -41,8 +58,13 @@ export type WidgetInstance =
   // page's own Team/Initiative filter bar, since a Burndown/Velocity widget
   // needs exactly one Team regardless of how many Teams the page filter has
   // in scope.
-  | { id: string; kind: "burndown"; title?: string; teamId: string | null }
-  | { id: string; kind: "velocity"; title?: string; teamId: string | null };
+  | { id: string; kind: "burndown"; title?: string; teamId: string | null; chartType: BurndownChartType }
+  | { id: string; kind: "velocity"; title?: string; teamId: string | null; chartType: VelocityChartType }
+  // WL-5: same "one Team at a time, per-instance Team pick" shape as
+  // burndown/velocity — Estimate/Actual only mean anything for a Team with
+  // a configured timeTrackingUnit, so this is a self-contained per-Team
+  // fetch (computeEstimateVsActual), not a filter over the shared item set.
+  | { id: string; kind: "estimate_vs_actual"; title?: string; teamId: string | null };
 
 export const WIDGET_META: Record<
   WidgetKind,
@@ -78,6 +100,12 @@ export const WIDGET_META: Record<
     configurable: false,
     needsTeamPick: true,
   },
+  estimate_vs_actual: {
+    label: "Estimate vs. Actual",
+    description: "Logged time vs. Estimate per Work Item, for one Team.",
+    configurable: false,
+    needsTeamPick: true,
+  },
 };
 
 export function newWidgetId(): string {
@@ -92,11 +120,14 @@ export function newWidgetInstance(kind: WidgetKind): WidgetInstance {
     case "summary":
       return { id, kind, filters: EMPTY_DASHBOARD_FILTER_CONFIG };
     case "breakdown":
-      return { id, kind, filters: EMPTY_DASHBOARD_FILTER_CONFIG, groupBy: "priority" };
+      return { id, kind, filters: EMPTY_DASHBOARD_FILTER_CONFIG, groupBy: "priority", chartType: "bar" };
     case "cycle_time":
       return { id, kind };
     case "burndown":
+      return { id, kind, teamId: null, chartType: "burndown" };
     case "velocity":
+      return { id, kind, teamId: null, chartType: "bar" };
+    case "estimate_vs_actual":
       return { id, kind, teamId: null };
   }
 }
@@ -106,9 +137,9 @@ export function newWidgetInstance(kind: WidgetKind): WidgetInstance {
 export function defaultWidgetInstances(): WidgetInstance[] {
   return [
     { id: "summary", kind: "summary", filters: EMPTY_DASHBOARD_FILTER_CONFIG },
-    { id: "priority", kind: "breakdown", title: "Items by priority", filters: EMPTY_DASHBOARD_FILTER_CONFIG, groupBy: "priority" },
-    { id: "team", kind: "breakdown", title: "By Team", filters: EMPTY_DASHBOARD_FILTER_CONFIG, groupBy: "teamId" },
-    { id: "assignee", kind: "breakdown", title: "By Assignee", filters: EMPTY_DASHBOARD_FILTER_CONFIG, groupBy: "assignee" },
+    { id: "priority", kind: "breakdown", title: "Items by priority", filters: EMPTY_DASHBOARD_FILTER_CONFIG, groupBy: "priority", chartType: "bar" },
+    { id: "team", kind: "breakdown", title: "By Team", filters: EMPTY_DASHBOARD_FILTER_CONFIG, groupBy: "teamId", chartType: "bar" },
+    { id: "assignee", kind: "breakdown", title: "By Assignee", filters: EMPTY_DASHBOARD_FILTER_CONFIG, groupBy: "assignee", chartType: "bar" },
     { id: "cycle-time", kind: "cycle_time" },
   ];
 }
@@ -119,9 +150,9 @@ export function defaultWidgetInstances(): WidgetInstance[] {
 export function defaultTeamWidgetInstances(): WidgetInstance[] {
   return [
     { id: "summary", kind: "summary", filters: EMPTY_DASHBOARD_FILTER_CONFIG },
-    { id: "priority", kind: "breakdown", title: "Items by priority", filters: EMPTY_DASHBOARD_FILTER_CONFIG, groupBy: "priority" },
-    { id: "status", kind: "breakdown", title: "By Status", filters: EMPTY_DASHBOARD_FILTER_CONFIG, groupBy: "statusCategory" },
-    { id: "assignee", kind: "breakdown", title: "By Assignee", filters: EMPTY_DASHBOARD_FILTER_CONFIG, groupBy: "assignee" },
+    { id: "priority", kind: "breakdown", title: "Items by priority", filters: EMPTY_DASHBOARD_FILTER_CONFIG, groupBy: "priority", chartType: "bar" },
+    { id: "status", kind: "breakdown", title: "By Status", filters: EMPTY_DASHBOARD_FILTER_CONFIG, groupBy: "statusCategory", chartType: "bar" },
+    { id: "assignee", kind: "breakdown", title: "By Assignee", filters: EMPTY_DASHBOARD_FILTER_CONFIG, groupBy: "assignee", chartType: "bar" },
     { id: "cycle-time", kind: "cycle_time" },
   ];
 }

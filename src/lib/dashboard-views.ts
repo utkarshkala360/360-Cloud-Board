@@ -21,6 +21,14 @@ import {
   type DashboardFilterConfig,
   type DashboardFilterField,
 } from "@/lib/dashboard-filters";
+import {
+  CATEGORY_CHART_TYPES,
+  BURNDOWN_CHART_TYPES,
+  VELOCITY_CHART_TYPES,
+  type CategoryChartType,
+  type BurndownChartType,
+  type VelocityChartType,
+} from "@/lib/chart-types";
 
 export type DashboardViewConfig = {
   widgets: WidgetInstance[];
@@ -73,9 +81,9 @@ function sanitizeFilters(raw: unknown): DashboardFilterConfig {
 function sanitizeWidgetInstance(raw: unknown): WidgetInstance | null {
   if (typeof raw === "string") {
     const legacyMap: Record<string, WidgetInstance | undefined> = {
-      priority_breakdown: { id: newWidgetId(), kind: "breakdown", title: "Items by priority", filters: EMPTY_DASHBOARD_FILTER_CONFIG, groupBy: "priority" },
-      team_breakdown: { id: newWidgetId(), kind: "breakdown", title: "By Team", filters: EMPTY_DASHBOARD_FILTER_CONFIG, groupBy: "teamId" },
-      assignee_breakdown: { id: newWidgetId(), kind: "breakdown", title: "By Assignee", filters: EMPTY_DASHBOARD_FILTER_CONFIG, groupBy: "assignee" },
+      priority_breakdown: { id: newWidgetId(), kind: "breakdown", title: "Items by priority", filters: EMPTY_DASHBOARD_FILTER_CONFIG, groupBy: "priority", chartType: "bar" },
+      team_breakdown: { id: newWidgetId(), kind: "breakdown", title: "By Team", filters: EMPTY_DASHBOARD_FILTER_CONFIG, groupBy: "teamId", chartType: "bar" },
+      assignee_breakdown: { id: newWidgetId(), kind: "breakdown", title: "By Assignee", filters: EMPTY_DASHBOARD_FILTER_CONFIG, groupBy: "assignee", chartType: "bar" },
     };
     if (legacyMap[raw]) return legacyMap[raw]!;
     return isWidgetKind(raw) ? newWidgetInstance(raw) : null;
@@ -95,12 +103,34 @@ function sanitizeWidgetInstance(raw: unknown): WidgetInstance | null {
       const groupBy = DASHBOARD_GROUP_BY_FIELDS.includes(obj.groupBy as DashboardGroupByField)
         ? (obj.groupBy as DashboardGroupByField)
         : "priority";
-      return { id, kind, title, filters: sanitizeFilters(obj.filters), groupBy };
+      const chartType = (CATEGORY_CHART_TYPES as readonly string[]).includes(obj.chartType as string)
+        ? (obj.chartType as CategoryChartType)
+        : "bar";
+      return { id, kind, title, filters: sanitizeFilters(obj.filters), groupBy, chartType };
     }
     case "cycle_time":
       return { id, kind, title };
-    case "burndown":
-    case "velocity":
+    case "burndown": {
+      const chartType = (BURNDOWN_CHART_TYPES as readonly string[]).includes(obj.chartType as string)
+        ? (obj.chartType as BurndownChartType)
+        : "burndown";
+      return { id, kind, title, teamId: typeof obj.teamId === "string" ? obj.teamId : null, chartType };
+    }
+    case "velocity": {
+      const chartType = (VELOCITY_CHART_TYPES as readonly string[]).includes(obj.chartType as string)
+        ? (obj.chartType as VelocityChartType)
+        : "bar";
+      return { id, kind, title, teamId: typeof obj.teamId === "string" ? obj.teamId : null, chartType };
+    }
+    // Pre-existing gap fixed here (not introduced by this pass): this
+    // switch was exhaustive over 5 of 6 WidgetKinds but had no
+    // `estimate_vs_actual` case and no fallback after it, so a saved/URL-
+    // encoded Estimate vs. Actual widget (WL-5) silently decoded to `null`
+    // and disappeared on reload — the Zod schema and registry both already
+    // knew this kind, only this decoder didn't. Same "unrecognized input ->
+    // null" behavior every other branch in this function already uses
+    // defensively for its own fields.
+    case "estimate_vs_actual":
       return { id, kind, title, teamId: typeof obj.teamId === "string" ? obj.teamId : null };
   }
 }

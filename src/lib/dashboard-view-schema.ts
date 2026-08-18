@@ -6,6 +6,7 @@
 import { z } from "zod";
 import { DASHBOARD_GROUP_BY_FIELDS } from "@/lib/dashboard-breakdown";
 import { DASHBOARD_FILTER_FIELDS } from "@/lib/dashboard-filters";
+import { CATEGORY_CHART_TYPES, BURNDOWN_CHART_TYPES, VELOCITY_CHART_TYPES } from "@/lib/chart-types";
 
 export const dashboardFilterSchema = z.object({
   groups: z.array(
@@ -35,6 +36,7 @@ export const widgetInstanceSchema = z.discriminatedUnion("kind", [
     title: z.string().max(80).optional(),
     filters: dashboardFilterSchema,
     groupBy: z.enum(DASHBOARD_GROUP_BY_FIELDS),
+    chartType: z.enum(CATEGORY_CHART_TYPES),
   }),
   z.object({ id: z.string(), kind: z.literal("cycle_time"), title: z.string().max(80).optional() }),
   z.object({
@@ -42,10 +44,18 @@ export const widgetInstanceSchema = z.discriminatedUnion("kind", [
     kind: z.literal("burndown"),
     title: z.string().max(80).optional(),
     teamId: z.string().nullable(),
+    chartType: z.enum(BURNDOWN_CHART_TYPES),
   }),
   z.object({
     id: z.string(),
     kind: z.literal("velocity"),
+    title: z.string().max(80).optional(),
+    teamId: z.string().nullable(),
+    chartType: z.enum(VELOCITY_CHART_TYPES),
+  }),
+  z.object({
+    id: z.string(),
+    kind: z.literal("estimate_vs_actual"),
     title: z.string().max(80).optional(),
     teamId: z.string().nullable(),
   }),

@@ -6,7 +6,11 @@ import { ChangeHistory } from "@/models/ChangeHistory";
 import { getEffectiveWorkflow } from "@/lib/workflow";
 import { resolveStatusMeta } from "@/components/work-items/status-pill";
 
-export type BurndownPoint = { date: string; remaining: number; ideal: number };
+// `completed` is `totalItems - remaining` — the Burnup chart style (Dashboard
+// Views) reads this instead of `remaining`/`ideal`, off the exact same replay
+// this function already does, so Burnup needed no new query or reconstruction
+// logic of its own, just a second derived field on each point.
+export type BurndownPoint = { date: string; remaining: number; ideal: number; completed: number };
 export type BurndownReport = { totalItems: number; points: BurndownPoint[] };
 
 function startOfDay(d: Date): Date {
@@ -108,7 +112,12 @@ export async function computeBurndown(sprint: InitiativeDoc): Promise<BurndownRe
     const remaining = items.filter((item) => !isDone(item.type, statusAsOf(item, asOf))).length;
     const idealStep = totalItems / Math.max(1, days.length - 1);
     const ideal = days.length === 1 ? 0 : Math.max(0, totalItems - idealStep * index);
-    return { date: startOfDay(day).toISOString(), remaining, ideal: Math.round(ideal * 10) / 10 };
+    return {
+      date: startOfDay(day).toISOString(),
+      remaining,
+      ideal: Math.round(ideal * 10) / 10,
+      completed: totalItems - remaining,
+    };
   });
 
   return { totalItems, points };

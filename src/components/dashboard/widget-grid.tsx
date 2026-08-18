@@ -8,13 +8,16 @@ import { computeBreakdown, type BreakdownLabelContext } from "@/lib/dashboard-br
 import type { CycleTimeStat } from "@/lib/cycle-time";
 import { computeBurndown, computeVelocity } from "@/lib/sprint-reports";
 import { getActiveSprint } from "@/lib/sprints";
+import { computeEstimateVsActual } from "@/lib/work-log-reports";
+import { EstimateVsActualTable } from "@/components/dashboard/estimate-vs-actual-table";
 import { StatTile } from "@/components/dashboard/stat-tile";
-import { BreakdownTable } from "@/components/dashboard/breakdown-table";
+import { CategoryChart } from "@/components/dashboard/charts/category-chart";
 import { CycleTimeTable } from "@/components/dashboard/cycle-time-table";
 import { WidgetShell } from "@/components/dashboard/widget-shell";
 import { BurndownChart } from "@/components/sprints/burndown-chart";
 import { VelocityChart } from "@/components/sprints/velocity-chart";
 import type { TemplateDefLite } from "@/lib/work-item-templates";
+import type { BurndownChartType, VelocityChartType } from "@/lib/chart-types";
 
 export type TeamOption = { id: string; name: string; sprintsEnabled: boolean };
 
@@ -101,7 +104,7 @@ async function renderWidget(
       const result = computeBreakdown(ctx.items, { filters: instance.filters, groupBy: instance.groupBy }, ctx.labelCtx);
       return (
         <WidgetShell key={instance.id} title={instance.title ?? WIDGET_META.breakdown.label}>
-          <BreakdownTable groups={result.groups} matchedTotal={result.matchedTotal} />
+          <CategoryChart groups={result.groups} matchedTotal={result.matchedTotal} variant={instance.chartType} />
         </WidgetShell>
       );
     }
@@ -114,13 +117,22 @@ async function renderWidget(
     case "burndown":
       return (
         <WidgetShell key={instance.id} title={instance.title ?? WIDGET_META.burndown.label}>
-          {await renderBurndown(instance.teamId, ctx.scope)}
+          {await renderBurndown(instance.teamId, instance.chartType, ctx.scope)}
         </WidgetShell>
       );
     case "velocity":
       return (
         <WidgetShell key={instance.id} title={instance.title ?? WIDGET_META.velocity.label}>
-          {await renderVelocity(instance.teamId, ctx.scope)}
+          {await renderVelocity(instance.teamId, instance.chartType, ctx.scope)}
+        </WidgetShell>
+      );
+    case "estimate_vs_actual":
+      return (
+        <WidgetShell
+          key={instance.id}
+          title={instance.title ?? WIDGET_META.estimate_vs_actual.label}
+        >
+          {await renderEstimateVsActual(instance.teamId, ctx.scope)}
         </WidgetShell>
       );
   }
@@ -136,7 +148,7 @@ function resolveSprintTeam(instanceTeamId: string | null, scope: WidgetGridScope
   return scope.teamOptions.find((t) => t.id === teamId) ?? null;
 }
 
-async function renderBurndown(instanceTeamId: string | null, scope: WidgetGridScope) {
+async function renderBurndown(instanceTeamId: string | null, chartType: BurndownChartType, scope: WidgetGridScope) {
   const team = resolveSprintTeam(instanceTeamId, scope);
   if (!team) {
     return (
@@ -161,10 +173,10 @@ async function renderBurndown(instanceTeamId: string | null, scope: WidgetGridSc
     return <SprintScopeNote>No active Sprint for {team.name} right now.</SprintScopeNote>;
   }
   const report = await computeBurndown(activeSprint);
-  return <BurndownChart points={report.points} totalItems={report.totalItems} />;
+  return <BurndownChart points={report.points} totalItems={report.totalItems} chartType={chartType} />;
 }
 
-async function renderVelocity(instanceTeamId: string | null, scope: WidgetGridScope) {
+async function renderVelocity(instanceTeamId: string | null, chartType: VelocityChartType, scope: WidgetGridScope) {
   const team = resolveSprintTeam(instanceTeamId, scope);
   if (!team) {
     return (
@@ -185,5 +197,33 @@ async function renderVelocity(instanceTeamId: string | null, scope: WidgetGridSc
     );
   }
   const points = await computeVelocity(team.id);
-  return <VelocityChart points={points} />;
+  return <VelocityChart points={points} chartType={chartType} />;
+}
+
+// WL-5: same "pick a Team, self-contained fetch" shape as burndown/velocity
+// above — Estimate/Actual only mean anything for a Team with a configured
+// timeTrackingUnit, not a filter over the shared item set, so this queries
+// its own scope rather than reusing ctx.items.
+async function renderEstimateVsActual(instanceTeamId: string | null, scope: WidgetGridScope) {
+  const team = resolveSprintTeam(instanceTeamId, scope);
+  if (!team) {
+    return (
+      <SprintScopeNote>
+        Pick a Team for this widget — open its Widgets menu entry and choose one.
+      </SprintScopeNote>
+    );
+  }
+  const report = await computeEstimateVsActual(team.id);
+  if (!report.unit) {
+    return (
+      <SprintScopeNote>
+        {team.name} hasn&apos;t turned on time tracking. A Team Admin can enable it from{" "}
+        <Link href={`/settings/teams/${team.id}/work-item-config`} className="text-primary hover:underline">
+          Team settings
+        </Link>
+        .
+      </SprintScopeNote>
+    );
+  }
+  return <EstimateVsActualTable teamId={team.id} rows={report.rows} unit={report.unit} />;
 }

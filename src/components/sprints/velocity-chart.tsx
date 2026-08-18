@@ -1,14 +1,18 @@
 import { TrendingUp } from "lucide-react";
 import type { VelocityPoint } from "@/lib/sprint-reports";
+import { LineAreaChart, type LinePoint } from "@/components/dashboard/charts/line-area-chart";
+import type { VelocityChartType } from "@/lib/chart-types";
 
 // RP-2: last N completed Sprints. A single series (items completed per
 // Sprint), so no legend box is needed — the section title names it — and
 // every bar is direct-labeled since N is small (a handful of Sprints), not
-// a dense series where labeling every point would be noise. Follows the
-// same plain-div bar pattern already established by BreakdownTable
-// (src/components/dashboard/breakdown-table.tsx) rather than introducing a
-// second bar-chart idiom for one more chart.
-export function VelocityChart({ points }: { points: VelocityPoint[] }) {
+// a dense series where labeling every point would be noise. "bar" keeps its
+// own plain-div bar markup (vertical columns, unlike CategoryChart's
+// horizontal list — a different enough layout not to share); "line"
+// delegates to the shared LineAreaChart primitive (src/components/
+// dashboard/charts/line-area-chart.tsx) as a single-series trend view over
+// the same points.
+export function VelocityChart({ points, chartType = "bar" }: { points: VelocityPoint[]; chartType?: VelocityChartType }) {
   if (points.length === 0) {
     return (
       <div className="py-8 text-center">
@@ -17,6 +21,18 @@ export function VelocityChart({ points }: { points: VelocityPoint[] }) {
         </div>
         <p className="text-xs text-slate">Velocity appears here once a Sprint completes.</p>
       </div>
+    );
+  }
+
+  if (chartType === "line") {
+    const linePoints: LinePoint[] = points.map((p) => ({ date: p.completedAt, values: { count: p.count } }));
+    return (
+      <LineAreaChart
+        points={linePoints}
+        series={[{ key: "count", label: "Completed", tone: "primary" }]}
+        ariaLabel="Sprint velocity chart: completed items per Sprint"
+        emptyMessage="Velocity appears here once a Sprint completes."
+      />
     );
   }
 

@@ -7,6 +7,7 @@ import { WidgetFilterEditor, type WidgetFilterFieldOptions } from "@/components/
 import { DASHBOARD_FILTER_FIELDS, type DashboardFilterField } from "@/lib/dashboard-filters";
 import { DASHBOARD_GROUP_BY_FIELDS, type DashboardGroupByField } from "@/lib/dashboard-breakdown";
 import { WIDGET_META, type WidgetInstance } from "@/lib/dashboard-widgets";
+import { CATEGORY_CHART_TYPES, BURNDOWN_CHART_TYPES, VELOCITY_CHART_TYPES } from "@/lib/chart-types";
 
 const GROUP_BY_LABEL: Record<DashboardGroupByField, string> = {
   priority: "Priority",
@@ -16,6 +17,24 @@ const GROUP_BY_LABEL: Record<DashboardGroupByField, string> = {
   initiativeId: "Initiative",
   teamId: "Team",
   labels: "Labels",
+};
+
+const CATEGORY_CHART_TYPE_LABEL: Record<(typeof CATEGORY_CHART_TYPES)[number], string> = {
+  bar: "Bar",
+  stacked_bar: "Stacked bar",
+  grouped_bar: "Grouped bar",
+  donut: "Donut",
+  lollipop: "Lollipop",
+};
+
+const BURNDOWN_CHART_TYPE_LABEL: Record<(typeof BURNDOWN_CHART_TYPES)[number], string> = {
+  burndown: "Burndown",
+  burnup: "Burnup",
+};
+
+const VELOCITY_CHART_TYPE_LABEL: Record<(typeof VELOCITY_CHART_TYPES)[number], string> = {
+  bar: "Bar",
+  line: "Line",
 };
 
 // Per-widget configuration — title override, plus whatever this kind
@@ -94,6 +113,38 @@ export function WidgetConfigDialog({
                   </SelectOption>
                 ))}
               </Select>
+
+              <label className="mb-1 block text-[11px] font-medium text-slate">Chart style</label>
+              <Select
+                value={draft.chartType}
+                onValueChange={(v) => setDraft({ ...draft, chartType: v } as WidgetInstance)}
+                className="mb-3 h-8 w-full"
+              >
+                {CATEGORY_CHART_TYPES.map((t) => (
+                  <SelectOption key={t} value={t}>
+                    {CATEGORY_CHART_TYPE_LABEL[t]}
+                  </SelectOption>
+                ))}
+              </Select>
+            </>
+          )}
+
+          {(draft.kind === "burndown" || draft.kind === "velocity") && (
+            <>
+              <label className="mb-1 block text-[11px] font-medium text-slate">Chart style</label>
+              <Select
+                value={draft.chartType}
+                onValueChange={(v) => setDraft({ ...draft, chartType: v } as WidgetInstance)}
+                className="mb-3 h-8 w-full"
+              >
+                {(draft.kind === "burndown" ? BURNDOWN_CHART_TYPES : VELOCITY_CHART_TYPES).map((t) => (
+                  <SelectOption key={t} value={t}>
+                    {draft.kind === "burndown"
+                      ? BURNDOWN_CHART_TYPE_LABEL[t as (typeof BURNDOWN_CHART_TYPES)[number]]
+                      : VELOCITY_CHART_TYPE_LABEL[t as (typeof VELOCITY_CHART_TYPES)[number]]}
+                  </SelectOption>
+                ))}
+              </Select>
             </>
           )}
 
@@ -109,7 +160,7 @@ export function WidgetConfigDialog({
             </>
           )}
 
-          {(draft.kind === "burndown" || draft.kind === "velocity") && showTeamFilterField && (
+          {(draft.kind === "burndown" || draft.kind === "velocity" || draft.kind === "estimate_vs_actual") && showTeamFilterField && (
             <>
               <label className="mb-1 block text-[11px] font-medium text-slate">Team</label>
               <Select
@@ -128,7 +179,11 @@ export function WidgetConfigDialog({
           )}
 
           {(draft.kind === "burndown" || draft.kind === "velocity") && !showTeamFilterField && (
-            <p className="text-slate text-xs">Scoped to this Team&apos;s own Sprints — no extra configuration needed.</p>
+            <p className="text-slate text-xs">Scoped to this Team&apos;s own Sprints — no Team to pick here.</p>
+          )}
+
+          {draft.kind === "estimate_vs_actual" && !showTeamFilterField && (
+            <p className="text-slate text-xs">Scoped to this Team&apos;s own time tracking — no extra configuration needed.</p>
           )}
 
           {draft.kind === "cycle_time" && (
