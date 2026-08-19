@@ -16,6 +16,7 @@ const SETTINGS_TABS: SettingsTab[] = [
   { name: "My Teams", href: "/settings/my-teams" },
   { name: "Teams", href: "/settings/teams", adminOnly: true },
   { name: "Templates", href: "/settings/templates", adminOnly: true },
+  { name: "Customer Templates", href: "/settings/customer-templates", adminOnly: true },
   { name: "Modules", href: "/settings/modules", adminOnly: true },
   { name: "Audit Log", href: "/settings/audit-log", adminOnly: true },
 ];

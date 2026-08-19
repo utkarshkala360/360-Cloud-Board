@@ -29,6 +29,14 @@ const CustomerSchema = new Schema(
     // validated at the API layer (PATCH /api/customers/[customerId]/journey-stage)
     // against the live `customer` StageTrack instead.
     journeyStage: { type: String, default: null },
+    // Optional — not required, same "a Customer can stand on its own"
+    // precedent WorkItem.customerId/initiativeId already established.
+    // null = created without a template (every pre-existing Customer, and
+    // any future one created without picking a product).
+    customerTemplateId: { type: Schema.Types.ObjectId, ref: "CustomerTemplateDef", default: null },
+    // Values keyed by CustomerTemplateFieldDef.key, same Mixed-object shape
+    // WorkItem.customFields already uses.
+    customFields: { type: Schema.Types.Mixed, default: {} },
     createdBy: { type: Schema.Types.ObjectId, ref: "Member", required: true },
   },
   { timestamps: true }

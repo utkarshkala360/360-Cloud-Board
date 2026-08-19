@@ -10,6 +10,7 @@ import { TeamMembership } from "@/models/TeamMembership";
 import { WorkItem } from "@/models/WorkItem";
 import { Member } from "@/models/Member";
 import { getStageTrack } from "@/lib/stage-tracks";
+import { getCustomerTemplateDefs } from "@/lib/customer-templates";
 import { getSimpleListPage } from "@/lib/simple-view-query";
 import { decodeViewConfig, encodeViewConfig, isEmptyViewConfig } from "@/lib/view-config";
 import {
@@ -43,7 +44,7 @@ export default async function CustomersPage({
 
   await connectDB();
   const query = { organizationId: member.organizationId };
-  const [{ docs: customers, total }, hasTeamAdmin, journeyTrack, orgMembers] = await Promise.all([
+  const [{ docs: customers, total }, hasTeamAdmin, journeyTrack, orgMembers, customerTemplates] = await Promise.all([
     // Pagination redesign (Design 3): server-rendered first page only (50),
     // matching the "no waterfall" first-paint precedent every other list
     // page in this codebase already follows — subsequent pages come from
@@ -59,6 +60,7 @@ export default async function CustomersPage({
       : TeamMembership.exists({ memberId: member._id, role: "admin" }),
     getStageTrack(member.organizationId, "customer"),
     Member.find({ organizationId: member.organizationId }, "name").lean<{ _id: unknown; name: string }[]>(),
+    getCustomerTemplateDefs(member.organizationId),
   ]);
 
   const ids = customers.map((c) => c._id);
@@ -74,14 +76,17 @@ export default async function CustomersPage({
     ticketCounts.map((t: { _id: unknown; count: number }) => [String(t._id), t.count])
   );
   const memberById = new Map(orgMembers.map((m) => [String(m._id), m.name]));
+  const templateLabelById = new Map(customerTemplates.map((t) => [t.id, t.label]));
 
   const journeyEnabled = !!journeyTrack?.enabled;
+  const templatesAvailable = customerTemplates.length > 0;
   const stageOptions = (journeyTrack?.stages ?? []).map((s) => ({ value: s.key, label: s.label }));
   const stageLabelByKey = new Map((journeyTrack?.stages ?? []).map((s) => [s.key, s.label]));
   const memberOptions = orgMembers.map((m) => ({ value: String(m._id), label: m.name }));
+  const templateOptions = customerTemplates.map((t) => ({ value: t.id, label: t.label }));
 
-  const filterableFields = customerFilterableFields(journeyEnabled);
-  const groupableFields = customerGroupableFields(journeyEnabled);
+  const filterableFields = customerFilterableFields(journeyEnabled, templatesAvailable);
+  const groupableFields = customerGroupableFields(journeyEnabled, templatesAvailable);
   const fields = Object.fromEntries(
     filterableFields.map((f) => [f, CUSTOMER_FIELD_META[f]])
   ) as Record<CustomerFilterField, (typeof CUSTOMER_FIELD_META)[CustomerFilterField]>;
@@ -90,6 +95,7 @@ export default async function CustomersPage({
   ) as Record<CustomerGroupField, string>;
   const fieldOptions = {
     journeyStage: stageOptions,
+    customerTemplateId: templateOptions,
     createdBy: memberOptions,
   };
 
@@ -106,7 +112,10 @@ export default async function CustomersPage({
 
         {canManage && (
           <div className="rounded-lg border border-border bg-panel p-5">
-            <CreateCustomerForm />
+            <CreateCustomerForm
+              templates={customerTemplates.map((t) => ({ id: t.id, label: t.label }))}
+              orgMembers={orgMembers.map((m) => ({ id: String(m._id), name: m.name }))}
+            />
           </div>
         )}
 
@@ -138,12 +147,16 @@ export default async function CustomersPage({
               view={view}
               stageLabelByKey={Object.fromEntries(stageLabelByKey)}
               showStageColumn={journeyEnabled}
+              showTemplateColumn={templatesAvailable}
               initialCustomers={customers.map((customer) => ({
                 id: String(customer._id),
                 name: customer.name,
                 primaryContactName: customer.contacts?.[0]?.name ?? null,
                 ticketCount: ticketCountByCustomer.get(String(customer._id)) ?? 0,
                 journeyStage: customer.journeyStage ?? null,
+                customerTemplateLabel: customer.customerTemplateId
+                  ? (templateLabelById.get(String(customer.customerTemplateId)) ?? null)
+                  : null,
                 createdByName: memberById.get(String(customer.createdBy)) ?? "—",
               }))}
               initialTotal={total}

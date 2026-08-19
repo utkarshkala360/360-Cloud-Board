@@ -40,11 +40,15 @@ export function DatePicker({
   onChange,
   disabled,
   className = "h-8 w-full",
+  todayLabel = false,
 }: {
   value: string | null | undefined;
   onChange: (value: string | null) => void;
   disabled?: boolean;
   className?: string;
+  // When true, renders "Today" instead of the formatted date for today's
+  // value — used by compact quick-entry triggers (e.g. AddTimePopover).
+  todayLabel?: boolean;
 }) {
   const selected = parseISODate(value);
   const [open, setOpen] = useState(false);
@@ -54,6 +58,7 @@ export function DatePicker({
   const month = viewDate.getMonth();
   const cells = buildMonthGrid(year, month);
   const today = new Date();
+  const isSelectedToday = selected !== null && toISODate(selected) === toISODate(today);
 
   function handleOpenChange(next: boolean) {
     setOpen(next);
@@ -70,7 +75,9 @@ export function DatePicker({
         >
           <span className={selected ? "text-ink" : "text-slate"}>
             {selected
-              ? selected.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })
+              ? todayLabel && isSelectedToday
+                ? "Today"
+                : selected.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })
               : "Set a date"}
           </span>
           <CalendarIcon className="h-3.5 w-3.5 shrink-0 text-slate" />

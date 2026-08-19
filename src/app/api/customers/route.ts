@@ -1,13 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import mongoose from "mongoose";
 import { requireAnyTeamAdmin } from "@/lib/authz";
 import { getCurrentMember } from "@/lib/get-current-member";
 import { connectDB } from "@/lib/mongodb";
 import { Customer, type CustomerDoc } from "@/models/Customer";
 import { WorkItem } from "@/models/WorkItem";
 import { Member } from "@/models/Member";
+import { CustomerTemplateDef } from "@/models/CustomerTemplateDef";
 import { getSimpleListPage } from "@/lib/simple-view-query";
 import { decodeViewConfig } from "@/lib/view-config";
+import { getCustomerTemplateFieldDefs } from "@/lib/customer-templates";
+import { validateCustomFieldValues } from "@/lib/custom-fields";
 import type { CustomerFilterField, CustomerSortField, CustomerGroupField } from "@/lib/customer-views";
 
 const DEFAULT_PAGE_SIZE = 50;
@@ -49,7 +53,10 @@ export async function GET(request: NextRequest) {
   // discipline the Work Items aggregation rewrite established.
   const ids = customers.map((c) => c._id);
   const creatorIds = [...new Set(customers.map((c) => String(c.createdBy)))];
-  const [ticketCounts, creators] = await Promise.all([
+  const templateIds = [
+    ...new Set(customers.map((c) => c.customerTemplateId).filter((id): id is NonNullable<typeof id> => !!id).map(String)),
+  ];
+  const [ticketCounts, creators, templates] = await Promise.all([
     ids.length
       ? WorkItem.aggregate([
           { $match: { organizationId: member.organizationId, type: "ticket", customerId: { $in: ids } } },
@@ -57,10 +64,16 @@ export async function GET(request: NextRequest) {
         ])
       : Promise.resolve([]),
     creatorIds.length ? Member.find({ _id: { $in: creatorIds } }, "name").lean() : Promise.resolve([]),
+    templateIds.length
+      ? CustomerTemplateDef.find({ _id: { $in: templateIds } }, "label").lean()
+      : Promise.resolve([]),
   ]);
   const countMap = new Map(ticketCounts.map((t: { _id: unknown; count: number }) => [String(t._id), t.count]));
   const nameByCreator = new Map(
     (creators as { _id: unknown; name: string }[]).map((m) => [String(m._id), m.name])
+  );
+  const labelByTemplate = new Map(
+    (templates as { _id: unknown; label: string }[]).map((t) => [String(t._id), t.label])
   );
 
   const rows = customers.map((c) => ({
@@ -69,6 +82,9 @@ export async function GET(request: NextRequest) {
     primaryContactName: c.contacts?.[0]?.name ?? null,
     ticketCount: countMap.get(String(c._id)) ?? 0,
     journeyStage: c.journeyStage ?? null,
+    customerTemplateLabel: c.customerTemplateId
+      ? (labelByTemplate.get(String(c.customerTemplateId)) ?? null)
+      : null,
     createdByName: nameByCreator.get(String(c.createdBy)) ?? "—",
   }));
 
@@ -90,6 +106,12 @@ const contactSchema = z.object({
 const createSchema = z.object({
   name: z.string().trim().min(1, "Name is required.").max(160),
   contacts: z.array(contactSchema).max(20).optional(),
+  // Optional — a Customer can still be created without picking a product
+  // (every pre-existing Customer, and any future one that doesn't need
+  // this), same "optional, not required" precedent WorkItem.customerId/
+  // initiativeId already established.
+  customerTemplateId: z.string().optional(),
+  customFields: z.record(z.string(), z.unknown()).optional(),
 });
 
 // Org Admin, or Team Admin on any Team (requireAnyTeamAdmin — see authz.ts).
@@ -107,12 +129,40 @@ export async function POST(request: NextRequest) {
       { status: 400 }
     );
   }
+  const data = parsed.data;
 
   await connectDB();
+
+  let customerTemplateId: string | null = null;
+  let customFields: Record<string, unknown> = {};
+
+  if (data.customerTemplateId) {
+    if (!mongoose.isValidObjectId(data.customerTemplateId)) {
+      return NextResponse.json({ error: "That Customer Template doesn't exist." }, { status: 400 });
+    }
+    const template = await CustomerTemplateDef.findOne({
+      _id: data.customerTemplateId,
+      organizationId: authz.member.organizationId,
+    });
+    if (!template) {
+      return NextResponse.json({ error: "That Customer Template doesn't exist." }, { status: 400 });
+    }
+    customerTemplateId = data.customerTemplateId;
+
+    const fieldDefs = await getCustomerTemplateFieldDefs(data.customerTemplateId);
+    const result = validateCustomFieldValues(fieldDefs, data.customFields ?? {});
+    if (!result.ok) {
+      return NextResponse.json({ error: result.error }, { status: 400 });
+    }
+    customFields = result.values;
+  }
+
   const customer = await Customer.create({
     organizationId: authz.member.organizationId,
-    name: parsed.data.name,
-    contacts: parsed.data.contacts ?? [],
+    name: data.name,
+    contacts: data.contacts ?? [],
+    customerTemplateId,
+    customFields,
     createdBy: authz.member._id,
   });
 

@@ -16,6 +16,7 @@ export type CustomerRowData = {
   primaryContactName: string | null;
   ticketCount: number;
   journeyStage: string | null;
+  customerTemplateLabel: string | null;
   createdByName: string;
 };
 
@@ -33,6 +34,7 @@ export function LoadMoreCustomersTable({
   view,
   stageLabelByKey,
   showStageColumn,
+  showTemplateColumn,
 }: {
   initialCustomers: CustomerRowData[];
   initialTotal: number;
@@ -40,6 +42,7 @@ export function LoadMoreCustomersTable({
   view: CustomerViewConfig;
   stageLabelByKey: Record<string, string>;
   showStageColumn: boolean;
+  showTemplateColumn: boolean;
 }) {
   const [customers, setCustomers] = useState(initialCustomers);
   const [total, setTotal] = useState(initialTotal);
@@ -71,10 +74,11 @@ export function LoadMoreCustomersTable({
     }
   }
 
+  const groupByTemplate = view.groupBy === "customerTemplateId";
   const groups = view.groupBy
-    ? groupRows(customers, (c) => c.journeyStage)
+    ? groupRows(customers, (c) => (groupByTemplate ? c.customerTemplateLabel : c.journeyStage))
     : [{ key: null, rows: customers }];
-  const colSpan = showStageColumn ? 6 : 5;
+  const colSpan = 4 + (showStageColumn ? 1 : 0) + (showTemplateColumn ? 1 : 0) + 1;
 
   return (
     <div className="overflow-x-auto">
@@ -86,6 +90,7 @@ export function LoadMoreCustomersTable({
             <th className="pb-2 pr-4 font-semibold">Linked Tickets</th>
             <th className="pb-2 pr-4 font-semibold">Created By</th>
             {showStageColumn && <th className="pb-2 pr-4 font-semibold">Journey Stage</th>}
+            {showTemplateColumn && <th className="pb-2 pr-4 font-semibold">Template</th>}
             <th className="pb-2 pr-4 font-semibold">Actions</th>
           </tr>
         </thead>
@@ -95,7 +100,10 @@ export function LoadMoreCustomersTable({
               {view.groupBy && (
                 <tr>
                   <td colSpan={colSpan} className="pt-4 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate">
-                    {(group.key ? stageLabelByKey[group.key] : null) ?? "No stage"} · {group.rows.length}
+                    {groupByTemplate
+                      ? (group.key ?? "No template")
+                      : ((group.key ? stageLabelByKey[group.key] : null) ?? "No stage")}{" "}
+                    · {group.rows.length}
                   </td>
                 </tr>
               )}
@@ -113,6 +121,8 @@ export function LoadMoreCustomersTable({
                       : null
                   }
                   showStageColumn={showStageColumn}
+                  templateLabel={customer.customerTemplateLabel}
+                  showTemplateColumn={showTemplateColumn}
                 />
               ))}
             </Fragment>

@@ -9,6 +9,8 @@ export function CustomerRow({
   createdByName,
   stageLabel,
   showStageColumn,
+  templateLabel,
+  showTemplateColumn,
 }: {
   customerId: string;
   name: string;
@@ -17,6 +19,8 @@ export function CustomerRow({
   createdByName: string;
   stageLabel: string | null;
   showStageColumn: boolean;
+  templateLabel: string | null;
+  showTemplateColumn: boolean;
 }) {
   return (
     <tr className="border-b border-border last:border-0">
@@ -27,6 +31,7 @@ export function CustomerRow({
       </td>
       <td className="py-3 pr-4 text-slate">{createdByName}</td>
       {showStageColumn && <td className="py-3 pr-4 text-slate">{stageLabel ?? "—"}</td>}
+      {showTemplateColumn && <td className="py-3 pr-4 text-slate">{templateLabel ?? "—"}</td>}
       <td className="py-3 pr-4">
         <Link
           href={`/customers/${customerId}`}

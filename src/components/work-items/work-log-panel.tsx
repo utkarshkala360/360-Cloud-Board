@@ -5,6 +5,7 @@ import { Clock, Pencil, Trash2, X, Check } from "lucide-react";
 import { MemberHoverCard } from "@/components/ui/member-hover-card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DatePicker } from "@/components/ui/date-picker";
+import { AddTimePopover } from "@/components/work-items/add-time-popover";
 import { fullDateTimeTitle } from "@/lib/format-date";
 import { formatWorkLogAmount } from "@/lib/work-log-format";
 import { toast } from "sonner";
@@ -77,8 +78,6 @@ export function WorkLogPanel({
   });
 
   const [logDate, setLogDate] = useState(todayIso());
-  const [hours, setHours] = useState("");
-  const [minutes, setMinutes] = useState("");
   const [points, setPoints] = useState("");
   const [note, setNote] = useState("");
 
@@ -94,18 +93,13 @@ export function WorkLogPanel({
     return pVal;
   }
 
-  async function handleLog() {
-    const amount = amountFromInputs(hours, minutes, points);
-    if (!amount) {
-      setError(unit === "hours_minutes" ? "Enter hours and/or minutes." : "Enter a positive number of points.");
-      return;
-    }
+  async function submitEntry(amount: number, date: string, entryNote?: string): Promise<boolean> {
     setError(null);
     setSubmitting(true);
     const res = await fetch(`/api/teams/${teamId}/work-items/${itemId}/work-logs`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ date: logDate, amount, note: note.trim() || undefined }),
+      body: JSON.stringify({ date, amount, note: entryNote || undefined }),
     });
     setSubmitting(false);
     if (!res.ok) {
@@ -113,7 +107,7 @@ export function WorkLogPanel({
       const message = body.error ?? "Could not log time.";
       setError(message);
       toast.error(message);
-      return;
+      return false;
     }
     const data = await res.json();
     setEntries((prev) => [
@@ -128,11 +122,21 @@ export function WorkLogPanel({
       ...prev,
     ]);
     setActualTotal(data.actualTotal);
-    setHours("");
-    setMinutes("");
-    setPoints("");
-    setNote("");
     toast.success("Time logged.");
+    return true;
+  }
+
+  async function handleLog() {
+    const pVal = Number(points);
+    if (Number.isNaN(pVal) || pVal <= 0) {
+      setError("Enter a positive number of points.");
+      return;
+    }
+    const ok = await submitEntry(pVal, logDate, note.trim() || undefined);
+    if (ok) {
+      setPoints("");
+      setNote("");
+    }
   }
 
   function canManage(entry: WorkLogEntryView): boolean {
@@ -238,80 +242,60 @@ export function WorkLogPanel({
       )}
 
       {canEdit && (
-        <div className="border-border mb-4 flex flex-wrap items-end gap-2 border-b pb-4">
-          <div>
-            <label className="text-slate mb-1 block text-[10px] font-semibold tracking-wider uppercase">
-              Date
-            </label>
-            <DatePicker
-              value={logDate}
-              onChange={(v) => setLogDate(v ?? todayIso())}
-              className="h-8 rounded-md border border-border bg-surface px-2.5 text-xs text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-            />
-          </div>
+        <div className="border-border mb-4 border-b pb-4">
           {unit === "hours_minutes" ? (
-            <>
-              <div>
-                <label className="text-slate mb-1 block text-[10px] font-semibold tracking-wider uppercase">
-                  Hours
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  value={hours}
-                  onChange={(e) => setHours(e.target.value)}
-                  className="h-8 w-16 rounded-md border border-border bg-surface px-2 text-xs text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-                />
-              </div>
-              <div>
-                <label className="text-slate mb-1 block text-[10px] font-semibold tracking-wider uppercase">
-                  Minutes
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  max={59}
-                  value={minutes}
-                  onChange={(e) => setMinutes(e.target.value)}
-                  className="h-8 w-16 rounded-md border border-border bg-surface px-2 text-xs text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-                />
-              </div>
-            </>
+            <AddTimePopover
+              memberInitial={entryName(currentMemberId).charAt(0).toUpperCase()}
+              onSubmit={submitEntry}
+              disabled={submitting}
+            />
           ) : (
-            <div>
-              <label className="text-slate mb-1 block text-[10px] font-semibold tracking-wider uppercase">
-                Points
-              </label>
-              <input
-                type="number"
-                min={0}
-                step={0.5}
-                value={points}
-                onChange={(e) => setPoints(e.target.value)}
-                className="h-8 w-20 rounded-md border border-border bg-surface px-2 text-xs text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-              />
+            <div className="flex flex-wrap items-end gap-2">
+              <div>
+                <label className="text-slate mb-1 block text-[10px] font-semibold tracking-wider uppercase">
+                  Date
+                </label>
+                <DatePicker
+                  value={logDate}
+                  onChange={(v) => setLogDate(v ?? todayIso())}
+                  className="h-8 rounded-md border border-border bg-surface px-2.5 text-xs text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+                />
+              </div>
+              <div>
+                <label className="text-slate mb-1 block text-[10px] font-semibold tracking-wider uppercase">
+                  Points
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  step={0.5}
+                  value={points}
+                  onChange={(e) => setPoints(e.target.value)}
+                  className="h-8 w-20 rounded-md border border-border bg-surface px-2 text-xs text-ink focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+                />
+              </div>
+              <div className="min-w-[160px] flex-1">
+                <label className="text-slate mb-1 block text-[10px] font-semibold tracking-wider uppercase">
+                  Note (optional)
+                </label>
+                <input
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder="What did you work on?"
+                  maxLength={500}
+                  className="h-8 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-ink placeholder:text-slate focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+                />
+              </div>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={handleLog}
+                className="bg-primary text-primary-foreground hover:bg-primary-hover inline-flex h-8 items-center rounded-md px-3 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                Log time
+              </button>
             </div>
           )}
-          <div className="min-w-[160px] flex-1">
-            <label className="text-slate mb-1 block text-[10px] font-semibold tracking-wider uppercase">
-              Note (optional)
-            </label>
-            <input
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="What did you work on?"
-              maxLength={500}
-              className="h-8 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-ink placeholder:text-slate focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-            />
-          </div>
-          <button
-            type="button"
-            disabled={submitting}
-            onClick={handleLog}
-            className="bg-primary text-primary-foreground hover:bg-primary-hover inline-flex h-8 items-center rounded-md px-3 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            Log time
-          </button>
         </div>
       )}
 
